@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;600;700;800&display=swap" rel="stylesheet">
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
   <style>
     :root {
       --bg-deep: #071912;
@@ -568,7 +568,7 @@
         </button>
         <button class="mode-card" id="chooseOnline">
           <div>
-            <div class="mode-title">آنلاین ۲ نفره (PeerJS)</div>
+            <div class="mode-title">آنلاین ۲ نفره (WebSocket)</div>
             <div class="mode-desc">ساخت اتاق انتظار و دعوت با کد یا لینک</div>
           </div>
           <span>🌐</span>
@@ -997,23 +997,36 @@
       }
     }
 
-    // Online Multiplayer (PeerJS)
-    const PEER_PREFIX = 'vrkco-bg-';
+    // Online Multiplayer (MQTT over WebSockets — bypasses WebRTC/NAT/VPN issues)
+    const MQTT_BROKERS = [
+      'wss://broker.emqx.io:8084/mqtt',
+      'wss://broker.hivemq.com:8884/mqtt'
+    ];
+    const ROOM_TOPIC_PREFIX = 'vrkco/backgammon/v5/';
+    let mqttClient = null;
+    let currentRoom = null;
+    let myClientId = 'vrk-' + Math.random().toString(36).slice(2, 10);
+    let joinRetryTimer = null;
     let connectTimeout = null;
-    const PEER_CONFIG = {
-      debug: 1,
-      config: {
-        iceServers: [
-          { urls: 'stun:stun.l.google.com:19302' },
-          { urls: 'stun:stun1.l.google.com:19302' },
-          { urls: 'stun:stun2.l.google.com:19302' },
-          { urls: 'stun:global.stun.twilio.com:3478' }
-        ]
-      }
-    };
+    let onlineConnected = false;
+
+    function createOnlineConnProxy() {
+      return {
+        get open() { return !!(mqttClient && mqttClient.connected && currentRoom && onlineConnected); },
+        send(payload) {
+          if (!mqttClient || !mqttClient.connected || !currentRoom) return;
+          const msg = JSON.stringify({ ...payload, from: myClientId });
+          mqttClient.publish(ROOM_TOPIC_PREFIX + currentRoom, msg, { qos: 1 });
+        },
+        close() {
+          cleanupPeer();
+        }
+      };
+    }
 
     function clearConnectTimeout() {
       if (connectTimeout) { clearTimeout(connectTimeout); connectTimeout = null; }
+      if (joinRetryTimer) { clearInterval(joinRetryTimer); joinRetryTimer = null; }
     }
 
     function setOnlineButtonsBusy(busy) {
@@ -1028,67 +1041,125 @@
       return clean;
     }
 
-    function toPeerId(roomCode) {
-      return PEER_PREFIX + roomCode.toLowerCase();
-    }
-
     function cleanupPeer() {
       clearConnectTimeout();
       setOnlineButtonsBusy(false);
-      if (conn) { try { conn.close(); } catch {} conn = null; }
-      if (peer) { try { peer.destroy(); } catch {} peer = null; }
+      onlineConnected = false;
+      currentRoom = null;
+      conn = null;
+      if (mqttClient) {
+        try { mqttClient.end(true); } catch {}
+        mqttClient = null;
+      }
     }
 
-    function peerErrorMessage(err) {
-      const t = err && err.type ? err.type : 'unknown';
-      if (t === 'peer-unavailable') return 'این اتاق پیدا نشد یا بسته شده است. مطمئن شوید میزبان هنوز روی صفحه اتاق انتظار است.';
-      if (t === 'unavailable-id') return 'این کد اتاق قبلاً استفاده شده است. دوباره روی ساخت اتاق کلیک کنید.';
-      if (t === 'network' || t === 'server-error' || t === 'socket-error') return 'خطا در ارتباط با سرور PeerJS. اتصال اینترنت یا VPN را بررسی کنید.';
-      return 'خطا در اتصال: ' + t;
+    function enterOnlineGame(isHost, initialBoardState) {
+      clearConnectTimeout();
+      setOnlineButtonsBusy(false);
+      onlineConnected = true;
+      mode = 'online';
+      conn = createOnlineConnProxy();
+      $('lblWhite').textContent = isHost ? 'سفید (شما)' : 'سفید (حریف)';
+      $('lblBlack').textContent = isHost ? 'مشکی (حریف)' : 'مشکی (شما)';
+      $('lobbyStatus').textContent = 'اتصال برقرار شد! بازی شروع می‌شود...';
+      setTimeout(() => {
+        $('lobbyModal').classList.add('hidden');
+        $('menuModal').classList.add('hidden');
+        if (isHost) {
+          resetGame(true);
+        } else {
+          clearTimers();
+          state = initialBoardState || initialState();
+          selected = null;
+          render('منتظر حرکت بازیکن سفید...');
+        }
+      }, 450);
     }
 
-    function wireConnection(c) {
-      conn = c;
-      c.on('open', () => {
-        clearConnectTimeout();
+    function connectMqtt(code, isHost, brokerIdx = 0) {
+      if (typeof mqtt === 'undefined') {
         setOnlineButtonsBusy(false);
-        mode = 'online';
-        $('lblWhite').textContent = myRole === 'w' ? 'سفید (شما)' : 'سفید (حریف)';
-        $('lblBlack').textContent = myRole === 'b' ? 'مشکی (شما)' : 'مشکی (حریف)';
-        $('lobbyStatus').textContent = 'اتصال برقرار شد! بازی شروع می‌شود...';
-        setTimeout(() => {
-          $('lobbyModal').classList.add('hidden');
-          $('menuModal').classList.add('hidden');
-          if (myRole === 'w') {
-            resetGame(true);
-          } else {
-            state = initialState();
-            selected = null;
-            render('منتظر حرکت بازیکن سفید...');
-            if (conn && conn.open) conn.send({ type: 'ready' });
-          }
-        }, 500);
+        $('lobbyStatus').textContent = 'کتابخانه اتصال آنلاین بارگذاری نشد. اینترنت را بررسی و صفحه را رفرش کنید.';
+        return;
+      }
+      const brokerUrl = MQTT_BROKERS[brokerIdx];
+      let switched = false;
+      const client = mqtt.connect(brokerUrl, {
+        clientId: myClientId + '-' + Math.floor(Math.random() * 10000),
+        clean: true,
+        connectTimeout: 8000,
+        reconnectPeriod: 2500
       });
-      c.on('data', data => {
-        if (!data) return;
-        if (data.type === 'ready' && myRole === 'w' && conn && conn.open) {
-          conn.send({ type: 'state', state });
-        } else if (data.type === 'state' && data.state) {
+      mqttClient = client;
+      currentRoom = code;
+      const topic = ROOM_TOPIC_PREFIX + code;
+
+      const tryFallback = (reason) => {
+        if (switched || onlineConnected) return;
+        if (brokerIdx + 1 < MQTT_BROKERS.length) {
+          switched = true;
+          try { client.end(true); } catch {}
+          $('lobbyStatus').textContent = 'سرور اول پاسخ نداد؛ در حال اتصال به سرور پشتیبان...';
+          connectMqtt(code, isHost, brokerIdx + 1);
+        } else {
+          clearConnectTimeout();
+          setOnlineButtonsBusy(false);
+          $('lobbyStatus').textContent = reason || 'خطا در اتصال به سرور آنلاین. اتصال اینترنت را بررسی کنید.';
+        }
+      };
+
+      client.on('connect', () => {
+        client.subscribe(topic, { qos: 1 }, (err) => {
+          if (err) {
+            tryFallback('خطا در عضویت در اتاق.');
+            return;
+          }
+          if (isHost) {
+            setOnlineButtonsBusy(false);
+            $('hostInfo').style.display = 'flex';
+            $('roomCodeDisplay').textContent = code;
+            $('lobbyStatus').textContent = 'اتاق ساخته شد. منتظر پیوستن بازیکن دوم...';
+          } else {
+            const sendJoin = () => {
+              if (!client.connected || onlineConnected) return;
+              client.publish(topic, JSON.stringify({ type: 'join', from: myClientId }), { qos: 1 });
+            };
+            sendJoin();
+            if (joinRetryTimer) clearInterval(joinRetryTimer);
+            joinRetryTimer = setInterval(sendJoin, 2000);
+            if (connectTimeout) clearTimeout(connectTimeout);
+            connectTimeout = setTimeout(() => {
+              if (!onlineConnected) {
+                cleanupPeer();
+                $('lobbyStatus').textContent = 'اتاق پیدا نشد یا میزبان هنوز روی صفحه اتاق انتظار نیست.';
+              }
+            }, 15000);
+          }
+        });
+      });
+
+      client.on('message', (t, payload) => {
+        if (t !== topic) return;
+        let data = null;
+        try { data = JSON.parse(payload.toString()); } catch { return; }
+        if (!data || data.from === myClientId) return;
+
+        if (isHost && data.type === 'join') {
+          const freshState = initialState();
+          client.publish(topic, JSON.stringify({ type: 'welcome', from: myClientId, state: freshState }), { qos: 1 });
+          if (!onlineConnected) enterOnlineGame(true, freshState);
+        } else if (!isHost && data.type === 'welcome' && !onlineConnected) {
+          enterOnlineGame(false, data.state);
+        } else if (data.type === 'state' && data.state && onlineConnected) {
           clearTimers();
           state = data.state;
           selected = null;
           render();
         }
       });
-      c.on('error', err => {
-        clearConnectTimeout();
-        setOnlineButtonsBusy(false);
-        $('lobbyStatus').textContent = peerErrorMessage(err);
-      });
-      c.on('close', () => {
-        clearConnectTimeout();
-        setOnlineButtonsBusy(false);
-        $('turnMsg').textContent = 'ارتباط با حریف قطع شد.';
+
+      client.on('error', () => {
+        tryFallback('خطا در اتصال به سرور آنلاین.');
       });
     }
 
@@ -1099,26 +1170,7 @@
       $('hostInfo').style.display = 'none';
       $('lobbyStatus').textContent = 'در حال ساخت اتاق انتظار...';
       setOnlineButtonsBusy(true);
-
-      peer = new Peer(toPeerId(code), PEER_CONFIG);
-      peer.on('open', () => {
-        setOnlineButtonsBusy(false);
-        $('hostInfo').style.display = 'flex';
-        $('roomCodeDisplay').textContent = code;
-        $('lobbyStatus').textContent = 'اتاق ساخته شد. منتظر پیوستن بازیکن دوم...';
-      });
-      peer.on('connection', c => {
-        $('lobbyStatus').textContent = 'بازیکن دوم در حال اتصال است...';
-        wireConnection(c);
-      });
-      peer.on('disconnected', () => {
-        $('lobbyStatus').textContent = 'ارتباط با سرور قطع شد؛ در حال تلاش مجدد...';
-        try { peer.reconnect(); } catch {}
-      });
-      peer.on('error', err => {
-        setOnlineButtonsBusy(false);
-        $('lobbyStatus').textContent = peerErrorMessage(err);
-      });
+      connectMqtt(code, true, 0);
     }
 
     function joinRoom(rawCode) {
@@ -1134,28 +1186,7 @@
       myRole = 'b';
       setOnlineButtonsBusy(true);
       $('lobbyStatus').textContent = `در حال اتصال به اتاق ${code}...`;
-
-      peer = new Peer(PEER_CONFIG);
-      peer.on('open', () => {
-        const c = peer.connect(toPeerId(code), { reliable: true, serialization: 'json' });
-        wireConnection(c);
-        clearConnectTimeout();
-        connectTimeout = setTimeout(() => {
-          if (!conn || !conn.open) {
-            cleanupPeer();
-            $('lobbyStatus').textContent = 'زمان اتصال تمام شد. ممکن است کد اشتباه باشد، میزبان صفحه را بسته باشد، یا VPN مانع اتصال مستقیم (WebRTC) شود.';
-          }
-        }, 15000);
-      });
-      peer.on('disconnected', () => {
-        $('lobbyStatus').textContent = 'ارتباط با سرور قطع شد؛ در حال تلاش مجدد...';
-        try { peer.reconnect(); } catch {}
-      });
-      peer.on('error', err => {
-        clearConnectTimeout();
-        setOnlineButtonsBusy(false);
-        $('lobbyStatus').textContent = peerErrorMessage(err);
-      });
+      connectMqtt(code, false, 0);
     }
 
     // Event Bindings
