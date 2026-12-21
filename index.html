@@ -391,6 +391,35 @@
       transition: all 0.2s ease;
     }
     .die.used { opacity: 0.3; transform: scale(0.88); }
+    @keyframes dieRoll {
+      0% { transform: rotate(0deg) scale(0.8); }
+      35% { transform: rotate(160deg) scale(1.12); }
+      70% { transform: rotate(310deg) scale(0.95); }
+      100% { transform: rotate(360deg) scale(1); }
+    }
+    .die.rolling { animation: dieRoll 0.42s cubic-bezier(0.22, 1, 0.36, 1); }
+
+    @keyframes hitShake {
+      0%, 100% { transform: translateX(0); }
+      20% { transform: translateX(-5px); }
+      40% { transform: translateX(5px); }
+      60% { transform: translateX(-3px); }
+      80% { transform: translateX(3px); }
+    }
+    .board-frame.hit-shake { animation: hitShake 0.32s ease; }
+
+    @keyframes checkerPop {
+      0% { transform: scale(0.75); }
+      60% { transform: scale(1.12); }
+      100% { transform: scale(1); }
+    }
+    .checker.pop { animation: checkerPop 0.22s ease; }
+
+    @keyframes hitFlash {
+      0% { box-shadow: 0 0 0 0 rgba(224, 90, 71, 0.9), 0 0 22px rgba(224, 90, 71, 0.85); }
+      100% { box-shadow: 0 4px 8px rgba(0, 0, 0, 0.5); }
+    }
+    .checker.hit-flash { animation: hitFlash 0.45s ease; }
 
     /* Modals */
     .modal-backdrop {
@@ -484,6 +513,7 @@
       </div>
     </div>
     <div class="top-actions">
+      <button class="btn" id="btnSound" title="قطع/وصل صدا">🔊 صدا</button>
       <button class="btn" id="btnLobby">اتاق آنلاین</button>
       <button class="btn" id="btnMenu">منوی اصلی</button>
       <button class="btn btn-primary" id="btnNew">شروع مجدد</button>
@@ -541,6 +571,7 @@
     <div class="controls glass">
       <button class="btn btn-primary" id="btnRoll" disabled>ریختن تاس 🎲</button>
       <div class="dice-box" id="diceBox"></div>
+      <button class="btn btn-danger" id="btnResign" disabled>انصراف از بازی 🏳️</button>
       <span id="modeBadge" style="font-size:12px; color:var(--text-muted);"></span>
     </div>
   </main>
@@ -643,6 +674,79 @@
 
     const $ = id => document.getElementById(id);
 
+    // Sound & Visual FX Engine (Web Audio API — no external files needed)
+    let soundEnabled = true;
+    let audioCtx = null;
+    let lastRollFx = false;
+    let lastHitFx = null;
+
+    function getAudioCtx() {
+      if (!soundEnabled) return null;
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        audioCtx = new AC();
+      }
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+      return audioCtx;
+    }
+
+    function playTone(freq, endFreq, duration, type = 'triangle', volume = 0.14, delay = 0) {
+      const ctx = getAudioCtx();
+      if (!ctx) return;
+      const now = ctx.currentTime + delay;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      if (endFreq && endFreq !== freq) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + duration);
+      }
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(volume, now + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + duration + 0.02);
+    }
+
+    function playDiceSound() {
+      lastRollFx = true;
+      for (let i = 0; i < 4; i++) {
+        playTone(420 + Math.random() * 260, 180 + Math.random() * 120, 0.055, 'triangle', 0.11, i * 0.06);
+      }
+      playTone(220, 95, 0.08, 'sine', 0.14, 0.25);
+    }
+
+    function playMoveSound() {
+      playTone(300, 120, 0.065, 'triangle', 0.14, 0);
+    }
+
+    function playHitSound() {
+      playTone(190, 55, 0.16, 'sawtooth', 0.16, 0);
+      playTone(540, 210, 0.09, 'square', 0.08, 0.01);
+      const bf = $('boardFrame');
+      if (bf) {
+        bf.classList.remove('hit-shake');
+        void bf.offsetWidth;
+        bf.classList.add('hit-shake');
+      }
+    }
+
+    function playBearOffSound() {
+      playTone(523.25, 659.25, 0.12, 'sine', 0.12, 0);
+      playTone(659.25, 783.99, 0.18, 'sine', 0.12, 0.08);
+    }
+
+    function playWinSound() {
+      [523.25, 659.25, 783.99, 1046.5].forEach((f, idx) => {
+        playTone(f, f, 0.22, 'triangle', 0.12, idx * 0.1);
+      });
+    }
+
     function initialState() {
       const pts = Array(25).fill(0);
       pts[24] = 2; pts[13] = 5; pts[8] = 3; pts[6] = 5;     // White
@@ -689,6 +793,7 @@
         : [{ val: d1, used: false }, { val: d2, used: false }];
       state.rolled = true;
       selected = null;
+      playDiceSound();
 
       if (!hasAnyLegalMove(state.turn)) {
         render('حرکتی باقی نمانده — نوبت به حریف می‌رسد');
@@ -792,18 +897,28 @@
         state.points[move.from] += (p === 'w' ? -1 : 1);
       }
 
+      let didHit = false;
       if (move.to === 'off') {
         state.off[p]++;
+        playBearOffSound();
       } else {
         const opp = p === 'w' ? 'b' : 'w';
         if (p === 'w' && state.points[move.to] === -1) {
           state.points[move.to] = 1;
           state.bar[opp]++;
+          didHit = true;
         } else if (p === 'b' && state.points[move.to] === 1) {
           state.points[move.to] = -1;
           state.bar[opp]++;
+          didHit = true;
         } else {
           state.points[move.to] += (p === 'w' ? 1 : -1);
+        }
+        if (didHit) {
+          lastHitFx = move.to;
+          playHitSound();
+        } else {
+          playMoveSound();
         }
       }
 
@@ -812,6 +927,8 @@
 
       if (state.off[p] >= 15) {
         state.winner = p;
+        state.winReason = 'normal';
+        playWinSound();
         render();
         if (mode === 'online' && conn && conn.open) conn.send({ type: 'state', state });
         return;
@@ -866,6 +983,7 @@
           ? [d1, d1, d1, d1].map(v => ({ val: v, used: false }))
           : [{ val: d1, used: false }, { val: d2, used: false }];
         state.rolled = true;
+        playDiceSound();
         render();
       }
       const step = () => {
@@ -925,6 +1043,7 @@
         ch.className = `checker ${color}`;
         if (i === drawCount - 1 && count > maxDraw) ch.textContent = count;
         if (selected === idx && i === drawCount - 1) ch.classList.add('selected-ring');
+        if (lastHitFx === idx && i === drawCount - 1) ch.classList.add('hit-flash');
         el.appendChild(ch);
       }
 
@@ -969,22 +1088,30 @@
       db.innerHTML = '';
       for (const d of state.dice) {
         const el = document.createElement('div');
-        el.className = 'die' + (d.used ? ' used' : '');
+        el.className = 'die' + (d.used ? ' used' : '') + (lastRollFx && !d.used ? ' rolling' : '');
         el.textContent = d.val;
         db.appendChild(el);
       }
+      lastRollFx = false;
+      lastHitFx = null;
 
       // Pills & controls
       $('pillWhite').classList.toggle('active', state.turn === 'w');
       $('pillBlack').classList.toggle('active', state.turn === 'b');
       $('btnRoll').disabled = !canControlCurrentTurn() || state.rolled;
+      $('btnResign').disabled = !!state.winner;
 
       const modeText = mode === 'ai' ? 'حالت: تک‌نفره (AI)' : mode === 'local' ? 'حالت: دونفره محلی' : `حالت: آنلاین (${myRole === 'w' ? 'سفید' : 'مشکی'})`;
       $('modeBadge').textContent = modeText;
 
       if (state.winner) {
         $('winTitle').textContent = state.winner === 'w' ? 'مهره‌های سفید برنده شدند!' : 'مهره‌های مشکی برنده شدند!';
-        $('winDesc').textContent = 'تمام ۱۵ مهره با موفقیت از تخته خارج شدند.';
+        if (state.winReason === 'resign') {
+          const loser = state.winner === 'w' ? 'مشکی' : 'سفید';
+          $('winDesc').textContent = `بازیکن ${loser} از ادامه بازی انصراف داد.`;
+        } else {
+          $('winDesc').textContent = 'تمام ۱۵ مهره با موفقیت از تخته خارج شدند.';
+        }
         $('winModal').classList.remove('hidden');
       }
 
@@ -1150,6 +1277,14 @@
           if (!onlineConnected) enterOnlineGame(true, freshState);
         } else if (!isHost && data.type === 'welcome' && !onlineConnected) {
           enterOnlineGame(false, data.state);
+        } else if (data.type === 'resign' && onlineConnected) {
+          if (!state.winner) {
+            clearTimers();
+            state.winner = data.winner;
+            state.winReason = 'resign';
+            playWinSound();
+            render();
+          }
         } else if (data.type === 'state' && data.state && onlineConnected) {
           clearTimers();
           state = data.state;
@@ -1189,6 +1324,28 @@
       connectMqtt(code, false, 0);
     }
 
+    function resignGame() {
+      if (state.winner) return;
+      if (!confirm('آیا از انصراف و واگذاری بازی به حریف مطمئن هستید؟')) return;
+      clearTimers();
+      let loser;
+      if (mode === 'local') {
+        loser = state.turn;
+      } else if (mode === 'ai') {
+        loser = 'w';
+      } else {
+        loser = myRole;
+      }
+      const winner = loser === 'w' ? 'b' : 'w';
+      state.winner = winner;
+      state.winReason = 'resign';
+      playWinSound();
+      if (mode === 'online' && conn && conn.open) {
+        conn.send({ type: 'resign', winner });
+      }
+      render();
+    }
+
     // Event Bindings
     $('btnRoll').onclick = rollDice;
     $('barArea').onclick = onBarClick;
@@ -1198,7 +1355,16 @@
     $('btnPlayAgain').onclick = () => resetGame(mode === 'online');
     $('btnMenu').onclick = () => $('menuModal').classList.remove('hidden');
     $('btnLobby').onclick = () => $('lobbyModal').classList.remove('hidden');
-    $('btnCloseLobby').onclick = () => $('lobbyModal').classList.add('hidden');
+    $('btnResign').onclick = resignGame;
+    $('btnSound').onclick = () => {
+      soundEnabled = !soundEnabled;
+      $('btnSound').textContent = soundEnabled ? '🔊 صدا' : '🔇 بی‌صدا';
+    };
+    $('btnCloseLobby').onclick = () => {
+      cleanupPeer();
+      $('lobbyModal').classList.add('hidden');
+      $('menuModal').classList.remove('hidden');
+    };
 
     $('chooseAI').onclick = () => {
       cleanupPeer(); mode = 'ai'; myRole = 'w';
