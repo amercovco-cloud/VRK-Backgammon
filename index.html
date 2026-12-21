@@ -1,0 +1,1113 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>VRKCO Backgammon | تخته‌نرد آنلاین</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;600;700;800&display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <style>
+    :root {
+      --bg-deep: #071912;
+      --bg-mid: #0d2b20;
+      --gold: #d4af37;
+      --gold-light: #f3e09b;
+      --gold-dim: rgba(212, 175, 55, 0.35);
+      --glass-bg: rgba(12, 34, 25, 0.62);
+      --glass-bg-strong: rgba(8, 24, 18, 0.82);
+      --glass-border: rgba(243, 224, 155, 0.25);
+      --text-main: #f6f3e8;
+      --text-muted: #b8c7be;
+      --white-checker: radial-gradient(circle at 32% 30%, #fffdf5 0%, #e9dec1 58%, #bda776 100%);
+      --black-checker: radial-gradient(circle at 32% 30%, #4e5352 0%, #1f2423 55%, #0c0e0e 100%);
+      --wood-frame: linear-gradient(145deg, #2b1d12 0%, #432c1b 50%, #24170e 100%);
+      --felt: radial-gradient(circle at center, #13402f 0%, #0b261c 100%);
+      --tri-dark: #1d5740;
+      --tri-light: #c8a256;
+      --danger: #e05a47;
+      --success: #45c486;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+    body {
+      font-family: 'Vazirmatn', system-ui, sans-serif;
+      background:
+        radial-gradient(circle at 15% 20%, rgba(212, 175, 55, 0.14), transparent 40%),
+        radial-gradient(circle at 85% 80%, rgba(35, 130, 95, 0.22), transparent 45%),
+        linear-gradient(160deg, var(--bg-deep) 0%, var(--bg-mid) 55%, #06130e 100%);
+      color: var(--text-main);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      overflow-x: hidden;
+    }
+
+    .glass {
+      background: var(--glass-bg);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid var(--glass-border);
+      box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    }
+
+    /* Top Bar */
+    .topbar {
+      width: min(1160px, 96vw);
+      margin-top: 12px;
+      padding: 10px 18px;
+      border-radius: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      z-index: 10;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand-badge {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 13px;
+      color: #161207;
+      background: linear-gradient(135deg, var(--gold-light), var(--gold));
+      box-shadow: 0 4px 14px rgba(212, 175, 55, 0.35);
+      letter-spacing: 0.5px;
+    }
+    .brand-title { font-weight: 800; font-size: 16px; color: var(--gold-light); }
+    .brand-sub { font-size: 11px; color: var(--text-muted); }
+
+    .top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+    .btn {
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 8px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--glass-border);
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text-main);
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+    .btn:hover:not(:disabled) {
+      background: rgba(212, 175, 55, 0.18);
+      border-color: var(--gold);
+      transform: translateY(-1px);
+    }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--gold-light) 0%, var(--gold) 100%);
+      color: #171206;
+      border: none;
+      font-weight: 700;
+      box-shadow: 0 6px 18px rgba(212, 175, 55, 0.28);
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: linear-gradient(135deg, #fff0b8 0%, #e0be4e 100%);
+      color: #120d04;
+    }
+    .btn-danger { border-color: rgba(224, 90, 71, 0.5); color: #ffb3a8; }
+
+    /* Status Strip */
+    .status-bar {
+      width: min(1160px, 96vw);
+      margin-top: 10px;
+      padding: 10px 16px;
+      border-radius: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 13px;
+    }
+    .player-pill {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.25);
+      border: 1px solid transparent;
+      transition: all 0.2s ease;
+    }
+    .player-pill.active {
+      border-color: var(--gold);
+      background: rgba(212, 175, 55, 0.15);
+      box-shadow: 0 0 14px rgba(212, 175, 55, 0.22);
+    }
+    .dot {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+    .dot.white { background: var(--white-checker); border: 1px solid #99855c; }
+    .dot.black { background: var(--black-checker); border: 1px solid #5f6664; }
+
+    .turn-msg {
+      color: var(--gold-light);
+      font-weight: 600;
+      text-align: center;
+      flex: 1;
+      min-width: 180px;
+    }
+
+    /* Main Board Container */
+    .board-wrap {
+      width: min(1160px, 96vw);
+      margin: 12px auto 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .board-frame {
+      width: 100%;
+      aspect-ratio: 16 / 9.2;
+      min-height: 330px;
+      max-height: 660px;
+      background: var(--wood-frame);
+      border-radius: 22px;
+      padding: clamp(22px, 2.8vw, 30px) clamp(8px, 1.4vw, 18px);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65), inset 0 1px 1px rgba(255, 255, 255, 0.15);
+      border: 2px solid #593b23;
+      display: grid;
+      grid-template-columns: 1fr clamp(34px, 4.6vw, 56px) 1fr clamp(42px, 5.5vw, 68px);
+      gap: clamp(6px, 0.8vw, 12px);
+      direction: ltr; /* Fixed geometric board coordinates */
+      position: relative;
+    }
+
+    .quadrant-side {
+      background: var(--felt);
+      border-radius: 12px;
+      box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.6);
+      display: grid;
+      grid-template-rows: 1fr 1fr;
+      position: relative;
+      overflow: visible;
+      border: 1px solid rgba(212, 175, 55, 0.2);
+    }
+
+    .watermark {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      pointer-events: none;
+      font-weight: 800;
+      font-size: clamp(22px, 4vw, 52px);
+      letter-spacing: 6px;
+      color: rgba(243, 224, 155, 0.06);
+      user-select: none;
+    }
+
+    .point-row {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      height: 100%;
+      width: 100%;
+      position: relative;
+      z-index: 2;
+    }
+
+    .point {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+    .point.top { justify-content: flex-start; padding-top: 4px; }
+    .point.bottom { justify-content: flex-end; padding-bottom: 4px; }
+
+    .point::before {
+      content: '';
+      position: absolute;
+      left: 6%;
+      right: 6%;
+      height: 84%;
+      z-index: 0;
+      pointer-events: none;
+      transition: filter 0.15s ease;
+    }
+    .point.top::before {
+      top: 0;
+      clip-path: polygon(0 0, 100% 0, 50% 100%);
+    }
+    .point.bottom::before {
+      bottom: 0;
+      clip-path: polygon(50% 0, 100% 100%, 0 100%);
+    }
+    .point.dark::before { background: var(--tri-dark); }
+    .point.light::before { background: var(--tri-light); }
+
+    .point.selectable::before { filter: brightness(1.22); }
+    .point.selected { background: rgba(243, 224, 155, 0.18); }
+    .point.target::after {
+      content: '';
+      position: absolute;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #45c486;
+      box-shadow: 0 0 12px #45c486;
+      z-index: 5;
+      pointer-events: none;
+    }
+    .point.top.target::after { bottom: 6%; }
+    .point.bottom.target::after { top: 6%; }
+
+    .pt-num {
+      position: absolute;
+      font-size: clamp(12px, 1.25vw, 15px);
+      font-weight: 700;
+      color: var(--gold-light);
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+      pointer-events: none;
+      z-index: 4;
+      line-height: 1;
+      letter-spacing: 0.3px;
+    }
+    .point.top .pt-num { top: calc(-1 * clamp(18px, 2.1vw, 23px)); }
+    .point.bottom .pt-num { bottom: calc(-1 * clamp(18px, 2.1vw, 23px)); }
+
+    .checker {
+      width: clamp(22px, 3.6vw, 46px);
+      height: clamp(22px, 3.6vw, 46px);
+      border-radius: 50%;
+      position: relative;
+      z-index: 3;
+      margin: -3px 0;
+      display: grid;
+      place-items: center;
+      font-size: 11px;
+      font-weight: 800;
+      box-shadow: 0 4px 8px rgba(0, 0, 0, 0.5), inset 0 2px 3px rgba(255, 255, 255, 0.3);
+      transition: transform 0.14s ease, box-shadow 0.14s ease;
+      flex-shrink: 0;
+    }
+    .checker.white { background: var(--white-checker); color: #2d2412; border: 2px solid #9f8a5e; }
+    .checker.black { background: var(--black-checker); color: #f3e09b; border: 2px solid #59605e; }
+    .checker.selected-ring {
+      box-shadow: 0 0 0 3px var(--gold-light), 0 0 18px rgba(243, 224, 155, 0.75);
+      transform: scale(1.06);
+      z-index: 6;
+    }
+
+    /* Bar */
+    .bar {
+      background: linear-gradient(180deg, #1b120b 0%, #2d1e13 50%, #1b120b 100%);
+      border-radius: 10px;
+      border: 1px solid rgba(212, 175, 55, 0.25);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 2px;
+      cursor: pointer;
+    }
+    .bar-slot {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      min-height: 46px;
+    }
+    .bar-label { font-size: 9px; color: var(--text-muted); letter-spacing: 1px; writing-mode: vertical-rl; opacity: 0.5; }
+
+    /* Bear off tray */
+    .bearoff {
+      background: rgba(6, 20, 15, 0.85);
+      border-radius: 10px;
+      border: 1px solid rgba(212, 175, 55, 0.3);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 8px 4px;
+      gap: 8px;
+    }
+    .tray {
+      flex: 1;
+      border-radius: 8px;
+      border: 1px dashed rgba(243, 224, 155, 0.25);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      cursor: pointer;
+      padding: 4px;
+      transition: all 0.15s ease;
+    }
+    .tray.target {
+      border-color: var(--success);
+      background: rgba(69, 196, 134, 0.18);
+      box-shadow: inset 0 0 12px rgba(69, 196, 134, 0.35);
+    }
+    .tray-count { font-size: 16px; font-weight: 800; color: var(--gold-light); }
+    .tray-lbl { font-size: 10px; color: var(--text-muted); text-align: center; }
+
+    /* Dice & Controls */
+    .controls {
+      width: 100%;
+      padding: 12px 18px;
+      border-radius: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .dice-box { display: flex; align-items: center; gap: 10px; min-height: 48px; }
+    .die {
+      width: 44px;
+      height: 44px;
+      border-radius: 11px;
+      background: linear-gradient(145deg, #fffdf7, #e5d6b3);
+      color: #1a1408;
+      font-size: 22px;
+      font-weight: 800;
+      display: grid;
+      place-items: center;
+      box-shadow: 0 6px 14px rgba(0, 0, 0, 0.45), inset 0 1px 0 #fff;
+      border: 1px solid #c5b07c;
+      transition: all 0.2s ease;
+    }
+    .die.used { opacity: 0.3; transform: scale(0.88); }
+
+    /* Modals */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(3, 10, 7, 0.72);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      display: grid;
+      place-items: center;
+      z-index: 100;
+      padding: 16px;
+    }
+    .modal-backdrop.hidden { display: none; }
+
+    .modal {
+      width: min(460px, 100%);
+      border-radius: 24px;
+      padding: 26px 24px;
+      background: var(--glass-bg-strong);
+      border: 1px solid rgba(243, 224, 155, 0.32);
+      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.65);
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      text-align: center;
+    }
+    .modal h2 { color: var(--gold-light); font-size: 22px; font-weight: 800; }
+    .modal p { color: var(--text-muted); font-size: 13.5px; line-height: 1.7; }
+
+    .mode-grid { display: grid; gap: 10px; }
+    .mode-card {
+      padding: 14px 16px;
+      border-radius: 16px;
+      border: 1px solid var(--glass-border);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text-main);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      text-align: right;
+      font-family: inherit;
+      transition: all 0.18s ease;
+    }
+    .mode-card:hover {
+      background: rgba(212, 175, 55, 0.16);
+      border-color: var(--gold);
+      transform: translateY(-2px);
+    }
+    .mode-title { font-weight: 700; font-size: 15px; color: var(--gold-light); }
+    .mode-desc { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+
+    .input-group { display: flex; gap: 8px; }
+    .input {
+      flex: 1;
+      font-family: inherit;
+      padding: 10px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--glass-border);
+      background: rgba(0, 0, 0, 0.35);
+      color: var(--text-main);
+      font-size: 14px;
+      text-align: center;
+      letter-spacing: 1px;
+    }
+    .code-box {
+      padding: 12px;
+      border-radius: 14px;
+      background: rgba(0, 0, 0, 0.4);
+      border: 1px dashed var(--gold);
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: 3px;
+      color: var(--gold-light);
+      user-select: all;
+      direction: ltr;
+    }
+    .lobby-status { font-size: 13px; color: var(--gold-light); min-height: 20px; }
+    .divider { height: 1px; background: rgba(243, 224, 155, 0.16); margin: 2px 0; }
+  </style>
+</head>
+<body>
+
+  <header class="topbar glass">
+    <div class="brand">
+      <div class="brand-badge">VRK</div>
+      <div>
+        <div class="brand-title">VRKCO Backgammon</div>
+        <div class="brand-sub">تخته‌نرد مدرن با منوی شیشه‌ای و حالت آنلاین</div>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button class="btn" id="btnLobby">اتاق آنلاین</button>
+      <button class="btn" id="btnMenu">منوی اصلی</button>
+      <button class="btn btn-primary" id="btnNew">شروع مجدد</button>
+    </div>
+  </header>
+
+  <section class="status-bar glass">
+    <div class="player-pill" id="pillWhite">
+      <span class="dot white"></span>
+      <span id="lblWhite">سفید (شما)</span>
+    </div>
+    <div class="turn-msg" id="turnMsg">برای شروع یک حالت بازی انتخاب کنید</div>
+    <div class="player-pill" id="pillBlack">
+      <span class="dot black"></span>
+      <span id="lblBlack">مشکی (حریف)</span>
+    </div>
+  </section>
+
+  <main class="board-wrap">
+    <div class="board-frame" id="boardFrame">
+      <!-- Left half: Top 12..7, Bottom 13..18 -->
+      <div class="quadrant-side">
+        <div class="watermark">VRKCO</div>
+        <div class="point-row" id="leftTop"></div>
+        <div class="point-row" id="leftBottom"></div>
+      </div>
+
+      <!-- Bar -->
+      <div class="bar" id="barArea">
+        <div class="bar-slot" id="barWhite"></div>
+        <div class="bar-label">BAR</div>
+        <div class="bar-slot" id="barBlack"></div>
+      </div>
+
+      <!-- Right half: Top 6..1, Bottom 19..24 -->
+      <div class="quadrant-side">
+        <div class="watermark">VRKCO</div>
+        <div class="point-row" id="rightTop"></div>
+        <div class="point-row" id="rightBottom"></div>
+      </div>
+
+      <!-- Bear off -->
+      <div class="bearoff">
+        <div class="tray" id="trayWhite">
+          <div class="tray-count" id="offWhite">0</div>
+          <div class="tray-lbl">خارج سفید</div>
+        </div>
+        <div class="tray" id="trayBlack">
+          <div class="tray-count" id="offBlack">0</div>
+          <div class="tray-lbl">خارج مشکی</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="controls glass">
+      <button class="btn btn-primary" id="btnRoll" disabled>ریختن تاس 🎲</button>
+      <div class="dice-box" id="diceBox"></div>
+      <span id="modeBadge" style="font-size:12px; color:var(--text-muted);"></span>
+    </div>
+  </main>
+
+  <!-- Main Menu Modal -->
+  <div class="modal-backdrop" id="menuModal">
+    <div class="modal">
+      <div class="brand-badge" style="margin:0 auto; width:54px; height:54px; font-size:18px;">VRK</div>
+      <h2>تخته‌نرد VRKCO</h2>
+      <p>حالت بازی مورد نظر خود را انتخاب کنید:</p>
+      <div class="mode-grid">
+        <button class="mode-card" id="chooseAI">
+          <div>
+            <div class="mode-title">تک‌نفره (با هوش مصنوعی)</div>
+            <div class="mode-desc">بازی سریع مقابل ربات هوشمند</div>
+          </div>
+          <span>🤖</span>
+        </button>
+        <button class="mode-card" id="chooseLocal">
+          <div>
+            <div class="mode-title">دونفره (روی یک دستگاه)</div>
+            <div class="mode-desc">نوبتی با دوستتان روی همین صفحه</div>
+          </div>
+          <span>👥</span>
+        </button>
+        <button class="mode-card" id="chooseOnline">
+          <div>
+            <div class="mode-title">آنلاین ۲ نفره (PeerJS)</div>
+            <div class="mode-desc">ساخت اتاق انتظار و دعوت با کد یا لینک</div>
+          </div>
+          <span>🌐</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Online Lobby Modal -->
+  <div class="modal-backdrop hidden" id="lobbyModal">
+    <div class="modal">
+      <h2>اتاق انتظار آنلاین</h2>
+      <p>اتاق بسازید و کد را برای دوستتان بفرستید، یا با کد دوستتان وارد شوید.</p>
+
+      <button class="btn btn-primary" id="btnHost">ساخت اتاق جدید (Host)</button>
+      <div id="hostInfo" style="display:none; flex-direction:column; gap:8px;">
+        <div style="font-size:12px; color:var(--text-muted);">کد اتاق شما:</div>
+        <div class="code-box" id="roomCodeDisplay">----</div>
+        <button class="btn" id="btnCopyInvite">کپی لینک دعوت</button>
+      </div>
+
+      <div class="divider"></div>
+
+      <div class="input-group">
+        <input class="input" id="joinCodeInput" placeholder="کد اتاق دوستتان (مثال: VRK-1234)" dir="ltr" />
+        <button class="btn btn-primary" id="btnJoin">ورود</button>
+      </div>
+
+      <div class="lobby-status" id="lobbyStatus"></div>
+      <button class="btn btn-danger" id="btnCloseLobby">بستن</button>
+    </div>
+  </div>
+
+  <!-- Winner Modal -->
+  <div class="modal-backdrop hidden" id="winModal">
+    <div class="modal">
+      <h2 id="winTitle">پایان بازی!</h2>
+      <p id="winDesc"></p>
+      <button class="btn btn-primary" id="btnPlayAgain">بازی دوباره</button>
+    </div>
+  </div>
+
+  <script>
+    // Backgammon state: points[1..24], positive = white ('w'), negative = black ('b')
+    // White moves 24 -> 1 (bears off below 1). Black moves 1 -> 24 (bears off above 24).
+    let state = {};
+    let mode = 'ai'; // 'ai' | 'local' | 'online'
+    let myRole = 'w'; // in online: host='w', guest='b'
+    let selected = null; // point index (1..24) or 'bar'
+    let peer = null;
+    let conn = null;
+    let turnTimer = null;
+    let aiTimer = null;
+    let isEndingTurn = false;
+
+    function clearTimers() {
+      if (turnTimer) { clearTimeout(turnTimer); turnTimer = null; }
+      if (aiTimer) { clearTimeout(aiTimer); aiTimer = null; }
+      isEndingTurn = false;
+    }
+
+    function scheduleEndTurn(delay = 450) {
+      if (isEndingTurn || state.winner) return;
+      isEndingTurn = true;
+      if (turnTimer) clearTimeout(turnTimer);
+      turnTimer = setTimeout(() => {
+        turnTimer = null;
+        isEndingTurn = false;
+        endTurn();
+      }, delay);
+    }
+
+    const $ = id => document.getElementById(id);
+
+    function initialState() {
+      const pts = Array(25).fill(0);
+      pts[24] = 2; pts[13] = 5; pts[8] = 3; pts[6] = 5;     // White
+      pts[1] = -2; pts[12] = -5; pts[17] = -3; pts[19] = -5; // Black
+      return {
+        points: pts,
+        bar: { w: 0, b: 0 },
+        off: { w: 0, b: 0 },
+        turn: 'w',
+        dice: [], // array of {val, used}
+        rolled: false,
+        winner: null
+      };
+    }
+
+    function resetGame(sendSync = false) {
+      clearTimers();
+      state = initialState();
+      selected = null;
+      $('winModal').classList.add('hidden');
+      render();
+      if (mode === 'online' && sendSync && conn && conn.open) {
+        conn.send({ type: 'state', state });
+      }
+      if (mode === 'ai' && state.turn === 'b') {
+        aiTimer = setTimeout(aiTurn, 600);
+      }
+    }
+
+    function canControlCurrentTurn() {
+      if (state.winner || isEndingTurn) return false;
+      if (mode === 'local') return true;
+      if (mode === 'ai') return state.turn === 'w';
+      if (mode === 'online') return state.turn === myRole;
+      return false;
+    }
+
+    function rollDice() {
+      if (!canControlCurrentTurn() || state.rolled) return;
+      const d1 = 1 + Math.floor(Math.random() * 6);
+      const d2 = 1 + Math.floor(Math.random() * 6);
+      state.dice = (d1 === d2)
+        ? [d1, d1, d1, d1].map(v => ({ val: v, used: false }))
+        : [{ val: d1, used: false }, { val: d2, used: false }];
+      state.rolled = true;
+      selected = null;
+
+      if (!hasAnyLegalMove(state.turn)) {
+        render('حرکتی باقی نمانده — نوبت به حریف می‌رسد');
+        if (mode === 'online' && conn && conn.open) conn.send({ type: 'state', state });
+        scheduleEndTurn(1100);
+        return;
+      }
+
+      render();
+      if (mode === 'online' && conn && conn.open) conn.send({ type: 'state', state });
+    }
+
+    function endTurn() {
+      clearTimers();
+      if (state.winner) return;
+      state.turn = state.turn === 'w' ? 'b' : 'w';
+      state.dice = [];
+      state.rolled = false;
+      selected = null;
+      render();
+      if (mode === 'online' && conn && conn.open) conn.send({ type: 'state', state });
+      if (mode === 'ai' && state.turn === 'b') {
+        aiTimer = setTimeout(aiTurn, 650);
+      }
+    }
+
+    function unusedDice() {
+      return state.dice.map((d, i) => ({ ...d, i })).filter(d => !d.used);
+    }
+
+    function isHomeReady(player) {
+      if (state.bar[player] > 0) return false;
+      if (player === 'w') {
+        for (let i = 7; i <= 24; i++) if (state.points[i] > 0) return false;
+        return true;
+      } else {
+        for (let i = 1; i <= 18; i++) if (state.points[i] < 0) return false;
+        return true;
+      }
+    }
+
+    function canLandOn(player, pt) {
+      if (pt < 1 || pt > 24) return false;
+      const v = state.points[pt];
+      return player === 'w' ? v >= -1 : v <= 1;
+    }
+
+    function getMovesFrom(player, from, dieVal) {
+      if (from === 'bar') {
+        const dest = player === 'w' ? 25 - dieVal : dieVal;
+        return canLandOn(player, dest) ? [{ from: 'bar', to: dest }] : [];
+      }
+      if (state.bar[player] > 0) return [];
+      const hasOwn = player === 'w' ? state.points[from] > 0 : state.points[from] < 0;
+      if (!hasOwn) return [];
+
+      const dest = player === 'w' ? from - dieVal : from + dieVal;
+      if (dest >= 1 && dest <= 24) {
+        return canLandOn(player, dest) ? [{ from, to: dest }] : [];
+      }
+      // Bearing off
+      if (!isHomeReady(player)) return [];
+      if (player === 'w') {
+        if (dest === 0) return [{ from, to: 'off' }];
+        // Higher die allowed only if no checker on a higher point
+        for (let i = from + 1; i <= 6; i++) if (state.points[i] > 0) return [];
+        return [{ from, to: 'off' }];
+      } else {
+        if (dest === 25) return [{ from, to: 'off' }];
+        for (let i = from - 1; i >= 19; i--) if (state.points[i] < 0) return [];
+        return [{ from, to: 'off' }];
+      }
+    }
+
+    function getAllLegalMoves(player) {
+      const moves = [];
+      const diceList = unusedDice();
+      if (state.bar[player] > 0) {
+        for (const d of diceList) {
+          for (const m of getMovesFrom(player, 'bar', d.val)) moves.push({ ...m, dieIdx: d.i, dieVal: d.val });
+        }
+        return moves;
+      }
+      for (let i = 1; i <= 24; i++) {
+        for (const d of diceList) {
+          for (const m of getMovesFrom(player, i, d.val)) moves.push({ ...m, dieIdx: d.i, dieVal: d.val });
+        }
+      }
+      return moves;
+    }
+
+    function hasAnyLegalMove(player) {
+      return getAllLegalMoves(player).length > 0;
+    }
+
+    function applyMove(move) {
+      const p = state.turn;
+      if (move.from === 'bar') {
+        state.bar[p]--;
+      } else {
+        state.points[move.from] += (p === 'w' ? -1 : 1);
+      }
+
+      if (move.to === 'off') {
+        state.off[p]++;
+      } else {
+        const opp = p === 'w' ? 'b' : 'w';
+        if (p === 'w' && state.points[move.to] === -1) {
+          state.points[move.to] = 1;
+          state.bar[opp]++;
+        } else if (p === 'b' && state.points[move.to] === 1) {
+          state.points[move.to] = -1;
+          state.bar[opp]++;
+        } else {
+          state.points[move.to] += (p === 'w' ? 1 : -1);
+        }
+      }
+
+      state.dice[move.dieIdx].used = true;
+      selected = null;
+
+      if (state.off[p] >= 15) {
+        state.winner = p;
+        render();
+        if (mode === 'online' && conn && conn.open) conn.send({ type: 'state', state });
+        return;
+      }
+
+      if (unusedDice().length === 0 || !hasAnyLegalMove(p)) {
+        render();
+        if (mode === 'online' && conn && conn.open) conn.send({ type: 'state', state });
+        scheduleEndTurn(450);
+      } else {
+        render();
+        if (mode === 'online' && conn && conn.open) conn.send({ type: 'state', state });
+      }
+    }
+
+    function onPointClick(pt) {
+      if (!canControlCurrentTurn() || !state.rolled) return;
+      const legal = getAllLegalMoves(state.turn);
+
+      if (selected !== null) {
+        const mv = legal.find(m => m.from === selected && m.to === pt);
+        if (mv) { applyMove(mv); return; }
+      }
+
+      const canSelect = legal.some(m => m.from === pt);
+      selected = canSelect ? pt : null;
+      render();
+    }
+
+    function onBarClick() {
+      if (!canControlCurrentTurn() || !state.rolled) return;
+      if (state.bar[state.turn] <= 0) return;
+      const legal = getAllLegalMoves(state.turn);
+      selected = legal.some(m => m.from === 'bar') ? 'bar' : null;
+      render();
+    }
+
+    function onTrayClick(trayPlayer) {
+      if (!canControlCurrentTurn() || !state.rolled || trayPlayer !== state.turn || selected === null) return;
+      const legal = getAllLegalMoves(state.turn);
+      const mv = legal.find(m => m.from === selected && m.to === 'off');
+      if (mv) applyMove(mv);
+    }
+
+    // Simple AI opponent for 'b'
+    function aiTurn() {
+      if (mode !== 'ai' || state.turn !== 'b' || state.winner || isEndingTurn) return;
+      if (!state.rolled) {
+        const d1 = 1 + Math.floor(Math.random() * 6);
+        const d2 = 1 + Math.floor(Math.random() * 6);
+        state.dice = (d1 === d2)
+          ? [d1, d1, d1, d1].map(v => ({ val: v, used: false }))
+          : [{ val: d1, used: false }, { val: d2, used: false }];
+        state.rolled = true;
+        render();
+      }
+      const step = () => {
+        aiTimer = null;
+        if (mode !== 'ai' || state.turn !== 'b' || state.winner || isEndingTurn) return;
+        const legal = getAllLegalMoves('b');
+        if (!legal.length || unusedDice().length === 0) {
+          scheduleEndTurn(400);
+          return;
+        }
+        // Score moves: prefer bear-off, hitting blot, making points, advancing
+        legal.sort((a, b) => scoreAIMove(b) - scoreAIMove(a));
+        applyMove(legal[0]);
+        if (!isEndingTurn && mode === 'ai' && state.turn === 'b' && !state.winner) {
+          aiTimer = setTimeout(step, 420);
+        }
+      };
+      aiTimer = setTimeout(step, 500);
+    }
+
+    function scoreAIMove(m) {
+      let s = 0;
+      if (m.to === 'off') s += 100;
+      if (m.from === 'bar') s += 60;
+      if (typeof m.to === 'number') {
+        if (state.points[m.to] === 1) s += 45; // hit white blot
+        if (state.points[m.to] === -1) s += 28; // make safe point
+        s += m.to * 0.4;
+      }
+      return s + Math.random() * 5;
+    }
+
+    // Render board
+    function renderPointEl(idx, isTop) {
+      const el = document.createElement('div');
+      const isDark = idx % 2 === 0;
+      el.className = `point ${isTop ? 'top' : 'bottom'} ${isDark ? 'dark' : 'light'}`;
+
+      const legal = (state.rolled && canControlCurrentTurn()) ? getAllLegalMoves(state.turn) : [];
+      if (legal.some(m => m.from === idx)) el.classList.add('selectable');
+      if (selected === idx) el.classList.add('selected');
+      if (selected !== null && legal.some(m => m.from === selected && m.to === idx)) el.classList.add('target');
+
+      const num = document.createElement('span');
+      num.className = 'pt-num';
+      num.textContent = idx;
+      el.appendChild(num);
+
+      const val = state.points[idx];
+      const count = Math.abs(val);
+      const color = val > 0 ? 'white' : 'black';
+      const maxDraw = 5;
+      const drawCount = Math.min(count, maxDraw);
+
+      for (let i = 0; i < drawCount; i++) {
+        const ch = document.createElement('div');
+        ch.className = `checker ${color}`;
+        if (i === drawCount - 1 && count > maxDraw) ch.textContent = count;
+        if (selected === idx && i === drawCount - 1) ch.classList.add('selected-ring');
+        el.appendChild(ch);
+      }
+
+      el.onclick = () => onPointClick(idx);
+      return el;
+    }
+
+    function render(customMsg) {
+      const lt = $('leftTop'), lb = $('leftBottom'), rt = $('rightTop'), rb = $('rightBottom');
+      lt.innerHTML = ''; lb.innerHTML = ''; rt.innerHTML = ''; rb.innerHTML = '';
+
+      for (let i = 12; i >= 7; i--) lt.appendChild(renderPointEl(i, true));
+      for (let i = 13; i <= 18; i++) lb.appendChild(renderPointEl(i, false));
+      for (let i = 6; i >= 1; i--) rt.appendChild(renderPointEl(i, true));
+      for (let i = 19; i <= 24; i++) rb.appendChild(renderPointEl(i, false));
+
+      // Bar
+      const bw = $('barWhite'), bb = $('barBlack');
+      bw.innerHTML = ''; bb.innerHTML = '';
+      for (let i = 0; i < Math.min(state.bar.w, 3); i++) {
+        const c = document.createElement('div');
+        c.className = 'checker white' + (selected === 'bar' && state.turn === 'w' ? ' selected-ring' : '');
+        if (i === 0 && state.bar.w > 3) c.textContent = state.bar.w;
+        bw.appendChild(c);
+      }
+      for (let i = 0; i < Math.min(state.bar.b, 3); i++) {
+        const c = document.createElement('div');
+        c.className = 'checker black' + (selected === 'bar' && state.turn === 'b' ? ' selected-ring' : '');
+        if (i === 0 && state.bar.b > 3) c.textContent = state.bar.b;
+        bb.appendChild(c);
+      }
+
+      // Bear off trays
+      $('offWhite').textContent = state.off.w;
+      $('offBlack').textContent = state.off.b;
+      const legal = (state.rolled && canControlCurrentTurn()) ? getAllLegalMoves(state.turn) : [];
+      $('trayWhite').classList.toggle('target', state.turn === 'w' && selected !== null && legal.some(m => m.from === selected && m.to === 'off'));
+      $('trayBlack').classList.toggle('target', state.turn === 'b' && selected !== null && legal.some(m => m.from === selected && m.to === 'off'));
+
+      // Dice
+      const db = $('diceBox');
+      db.innerHTML = '';
+      for (const d of state.dice) {
+        const el = document.createElement('div');
+        el.className = 'die' + (d.used ? ' used' : '');
+        el.textContent = d.val;
+        db.appendChild(el);
+      }
+
+      // Pills & controls
+      $('pillWhite').classList.toggle('active', state.turn === 'w');
+      $('pillBlack').classList.toggle('active', state.turn === 'b');
+      $('btnRoll').disabled = !canControlCurrentTurn() || state.rolled;
+
+      const modeText = mode === 'ai' ? 'حالت: تک‌نفره (AI)' : mode === 'local' ? 'حالت: دونفره محلی' : `حالت: آنلاین (${myRole === 'w' ? 'سفید' : 'مشکی'})`;
+      $('modeBadge').textContent = modeText;
+
+      if (state.winner) {
+        $('winTitle').textContent = state.winner === 'w' ? 'مهره‌های سفید برنده شدند!' : 'مهره‌های مشکی برنده شدند!';
+        $('winDesc').textContent = 'تمام ۱۵ مهره با موفقیت از تخته خارج شدند.';
+        $('winModal').classList.remove('hidden');
+      }
+
+      if (customMsg) {
+        $('turnMsg').textContent = customMsg;
+      } else if (state.turn === 'w') {
+        $('turnMsg').textContent = state.rolled ? 'نوبت سفید: مهره را انتخاب و حرکت دهید' : 'نوبت سفید: تاس بریزید';
+      } else {
+        $('turnMsg').textContent = mode === 'ai' ? 'هوش مصنوعی در حال حرکت است...' : (state.rolled ? 'نوبت مشکی: مهره را انتخاب و حرکت دهید' : 'نوبت مشکی: تاس بریزید');
+      }
+    }
+
+    // Online Multiplayer (PeerJS)
+    function cleanupPeer() {
+      if (conn) { try { conn.close(); } catch {} conn = null; }
+      if (peer) { try { peer.destroy(); } catch {} peer = null; }
+    }
+
+    function wireConnection(c) {
+      conn = c;
+      c.on('open', () => {
+        mode = 'online';
+        $('lobbyStatus').textContent = 'اتصال برقرار شد! بازی شروع می‌شود...';
+        setTimeout(() => {
+          $('lobbyModal').classList.add('hidden');
+          $('menuModal').classList.add('hidden');
+          if (myRole === 'w') resetGame(true);
+          else render('منتظر حرکت بازیکن سفید...');
+        }, 700);
+      });
+      c.on('data', data => {
+        if (data && data.type === 'state') {
+          state = data.state;
+          selected = null;
+          render();
+        }
+      });
+      c.on('close', () => {
+        $('turnMsg').textContent = 'ارتباط با حریف قطع شد.';
+      });
+    }
+
+    function hostRoom() {
+      cleanupPeer();
+      myRole = 'w';
+      const code = 'VRK-' + Math.floor(1000 + Math.random() * 9000);
+      $('lobbyStatus').textContent = 'در حال ساخت اتاق انتظار...';
+      peer = new Peer(code);
+      peer.on('open', id => {
+        $('hostInfo').style.display = 'flex';
+        $('roomCodeDisplay').textContent = id;
+        $('lobbyStatus').textContent = 'منتظر پیوستن بازیکن دوم...';
+      });
+      peer.on('connection', wireConnection);
+      peer.on('error', err => {
+        $('lobbyStatus').textContent = 'خطا در اتصال: ' + err.type;
+      });
+    }
+
+    function joinRoom(rawCode) {
+      const code = (rawCode || '').trim().toUpperCase();
+      if (!code) { $('lobbyStatus').textContent = 'لطفاً کد اتاق را وارد کنید.'; return; }
+      cleanupPeer();
+      myRole = 'b';
+      $('lobbyStatus').textContent = 'در حال اتصال به اتاق...';
+      peer = new Peer();
+      peer.on('open', () => {
+        const c = peer.connect(code, { reliable: true });
+        wireConnection(c);
+      });
+      peer.on('error', err => {
+        $('lobbyStatus').textContent = 'اتاق پیدا نشد یا خطا رخ داد: ' + err.type;
+      });
+    }
+
+    // Event Bindings
+    $('btnRoll').onclick = rollDice;
+    $('barArea').onclick = onBarClick;
+    $('trayWhite').onclick = () => onTrayClick('w');
+    $('trayBlack').onclick = () => onTrayClick('b');
+    $('btnNew').onclick = () => resetGame(mode === 'online');
+    $('btnPlayAgain').onclick = () => resetGame(mode === 'online');
+    $('btnMenu').onclick = () => $('menuModal').classList.remove('hidden');
+    $('btnLobby').onclick = () => $('lobbyModal').classList.remove('hidden');
+    $('btnCloseLobby').onclick = () => $('lobbyModal').classList.add('hidden');
+
+    $('chooseAI').onclick = () => {
+      cleanupPeer(); mode = 'ai'; myRole = 'w';
+      $('lblWhite').textContent = 'سفید (شما)';
+      $('lblBlack').textContent = 'مشکی (هوش مصنوعی)';
+      $('menuModal').classList.add('hidden');
+      resetGame();
+    };
+    $('chooseLocal').onclick = () => {
+      cleanupPeer(); mode = 'local'; myRole = 'w';
+      $('lblWhite').textContent = 'سفید (بازیکن ۱)';
+      $('lblBlack').textContent = 'مشکی (بازیکن ۲)';
+      $('menuModal').classList.add('hidden');
+      resetGame();
+    };
+    $('chooseOnline').onclick = () => {
+      $('menuModal').classList.add('hidden');
+      $('lobbyModal').classList.remove('hidden');
+    };
+
+    $('btnHost').onclick = hostRoom;
+    $('btnJoin').onclick = () => joinRoom($('joinCodeInput').value);
+    $('btnCopyInvite').onclick = () => {
+      const code = $('roomCodeDisplay').textContent;
+      const url = `${location.origin}${location.pathname}?room=${encodeURIComponent(code)}`;
+      navigator.clipboard?.writeText(url);
+      $('lobbyStatus').textContent = 'لینک دعوت کپی شد!';
+    };
+
+    // Init
+    state = initialState();
+    render();
+    const params = new URLSearchParams(location.search);
+    if (params.get('room')) {
+      $('menuModal').classList.add('hidden');
+      $('lobbyModal').classList.remove('hidden');
+      $('joinCodeInput').value = params.get('room');
+    }
+  </script>
+</body>
+</html>
