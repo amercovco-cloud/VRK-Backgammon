@@ -998,31 +998,96 @@
     }
 
     // Online Multiplayer (PeerJS)
+    const PEER_PREFIX = 'vrkco-bg-';
+    let connectTimeout = null;
+    const PEER_CONFIG = {
+      debug: 1,
+      config: {
+        iceServers: [
+          { urls: 'stun:stun.l.google.com:19302' },
+          { urls: 'stun:stun1.l.google.com:19302' },
+          { urls: 'stun:stun2.l.google.com:19302' },
+          { urls: 'stun:global.stun.twilio.com:3478' }
+        ]
+      }
+    };
+
+    function clearConnectTimeout() {
+      if (connectTimeout) { clearTimeout(connectTimeout); connectTimeout = null; }
+    }
+
+    function setOnlineButtonsBusy(busy) {
+      $('btnHost').disabled = busy;
+      $('btnJoin').disabled = busy;
+    }
+
+    function normalizeRoomCode(raw) {
+      let clean = (raw || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+      if (!clean) return '';
+      if (/^\d{4}$/.test(clean)) clean = 'VRK-' + clean;
+      return clean;
+    }
+
+    function toPeerId(roomCode) {
+      return PEER_PREFIX + roomCode.toLowerCase();
+    }
+
     function cleanupPeer() {
+      clearConnectTimeout();
+      setOnlineButtonsBusy(false);
       if (conn) { try { conn.close(); } catch {} conn = null; }
       if (peer) { try { peer.destroy(); } catch {} peer = null; }
+    }
+
+    function peerErrorMessage(err) {
+      const t = err && err.type ? err.type : 'unknown';
+      if (t === 'peer-unavailable') return 'این اتاق پیدا نشد یا بسته شده است. مطمئن شوید میزبان هنوز روی صفحه اتاق انتظار است.';
+      if (t === 'unavailable-id') return 'این کد اتاق قبلاً استفاده شده است. دوباره روی ساخت اتاق کلیک کنید.';
+      if (t === 'network' || t === 'server-error' || t === 'socket-error') return 'خطا در ارتباط با سرور PeerJS. اتصال اینترنت یا VPN را بررسی کنید.';
+      return 'خطا در اتصال: ' + t;
     }
 
     function wireConnection(c) {
       conn = c;
       c.on('open', () => {
+        clearConnectTimeout();
+        setOnlineButtonsBusy(false);
         mode = 'online';
+        $('lblWhite').textContent = myRole === 'w' ? 'سفید (شما)' : 'سفید (حریف)';
+        $('lblBlack').textContent = myRole === 'b' ? 'مشکی (شما)' : 'مشکی (حریف)';
         $('lobbyStatus').textContent = 'اتصال برقرار شد! بازی شروع می‌شود...';
         setTimeout(() => {
           $('lobbyModal').classList.add('hidden');
           $('menuModal').classList.add('hidden');
-          if (myRole === 'w') resetGame(true);
-          else render('منتظر حرکت بازیکن سفید...');
-        }, 700);
+          if (myRole === 'w') {
+            resetGame(true);
+          } else {
+            state = initialState();
+            selected = null;
+            render('منتظر حرکت بازیکن سفید...');
+            if (conn && conn.open) conn.send({ type: 'ready' });
+          }
+        }, 500);
       });
       c.on('data', data => {
-        if (data && data.type === 'state') {
+        if (!data) return;
+        if (data.type === 'ready' && myRole === 'w' && conn && conn.open) {
+          conn.send({ type: 'state', state });
+        } else if (data.type === 'state' && data.state) {
+          clearTimers();
           state = data.state;
           selected = null;
           render();
         }
       });
+      c.on('error', err => {
+        clearConnectTimeout();
+        setOnlineButtonsBusy(false);
+        $('lobbyStatus').textContent = peerErrorMessage(err);
+      });
       c.on('close', () => {
+        clearConnectTimeout();
+        setOnlineButtonsBusy(false);
         $('turnMsg').textContent = 'ارتباط با حریف قطع شد.';
       });
     }
@@ -1031,32 +1096,65 @@
       cleanupPeer();
       myRole = 'w';
       const code = 'VRK-' + Math.floor(1000 + Math.random() * 9000);
+      $('hostInfo').style.display = 'none';
       $('lobbyStatus').textContent = 'در حال ساخت اتاق انتظار...';
-      peer = new Peer(code);
-      peer.on('open', id => {
+      setOnlineButtonsBusy(true);
+
+      peer = new Peer(toPeerId(code), PEER_CONFIG);
+      peer.on('open', () => {
+        setOnlineButtonsBusy(false);
         $('hostInfo').style.display = 'flex';
-        $('roomCodeDisplay').textContent = id;
-        $('lobbyStatus').textContent = 'منتظر پیوستن بازیکن دوم...';
+        $('roomCodeDisplay').textContent = code;
+        $('lobbyStatus').textContent = 'اتاق ساخته شد. منتظر پیوستن بازیکن دوم...';
       });
-      peer.on('connection', wireConnection);
+      peer.on('connection', c => {
+        $('lobbyStatus').textContent = 'بازیکن دوم در حال اتصال است...';
+        wireConnection(c);
+      });
+      peer.on('disconnected', () => {
+        $('lobbyStatus').textContent = 'ارتباط با سرور قطع شد؛ در حال تلاش مجدد...';
+        try { peer.reconnect(); } catch {}
+      });
       peer.on('error', err => {
-        $('lobbyStatus').textContent = 'خطا در اتصال: ' + err.type;
+        setOnlineButtonsBusy(false);
+        $('lobbyStatus').textContent = peerErrorMessage(err);
       });
     }
 
     function joinRoom(rawCode) {
-      const code = (rawCode || '').trim().toUpperCase();
-      if (!code) { $('lobbyStatus').textContent = 'لطفاً کد اتاق را وارد کنید.'; return; }
+      const code = normalizeRoomCode(rawCode);
+      if (!code) {
+        $('lobbyStatus').textContent = 'لطفاً کد اتاق را وارد کنید (مثال: VRK-1234).';
+        return;
+      }
       cleanupPeer();
+      $('hostInfo').style.display = 'none';
+      $('roomCodeDisplay').textContent = '----';
+      $('joinCodeInput').value = code;
       myRole = 'b';
-      $('lobbyStatus').textContent = 'در حال اتصال به اتاق...';
-      peer = new Peer();
+      setOnlineButtonsBusy(true);
+      $('lobbyStatus').textContent = `در حال اتصال به اتاق ${code}...`;
+
+      peer = new Peer(PEER_CONFIG);
       peer.on('open', () => {
-        const c = peer.connect(code, { reliable: true });
+        const c = peer.connect(toPeerId(code), { reliable: true, serialization: 'json' });
         wireConnection(c);
+        clearConnectTimeout();
+        connectTimeout = setTimeout(() => {
+          if (!conn || !conn.open) {
+            cleanupPeer();
+            $('lobbyStatus').textContent = 'زمان اتصال تمام شد. ممکن است کد اشتباه باشد، میزبان صفحه را بسته باشد، یا VPN مانع اتصال مستقیم (WebRTC) شود.';
+          }
+        }, 15000);
+      });
+      peer.on('disconnected', () => {
+        $('lobbyStatus').textContent = 'ارتباط با سرور قطع شد؛ در حال تلاش مجدد...';
+        try { peer.reconnect(); } catch {}
       });
       peer.on('error', err => {
-        $('lobbyStatus').textContent = 'اتاق پیدا نشد یا خطا رخ داد: ' + err.type;
+        clearConnectTimeout();
+        setOnlineButtonsBusy(false);
+        $('lobbyStatus').textContent = peerErrorMessage(err);
       });
     }
 
