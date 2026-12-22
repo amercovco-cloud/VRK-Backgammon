@@ -162,10 +162,60 @@
       border: 1px solid transparent;
       transition: all 0.2s ease;
     }
+    .player-pill {
+      position: relative;
+      overflow: visible;
+    }
     .player-pill.active {
-      border-color: var(--gold);
-      background: rgba(212, 175, 55, 0.15);
-      box-shadow: 0 0 14px rgba(212, 175, 55, 0.22);
+      border-color: var(--gold-light);
+      background: linear-gradient(135deg, rgba(243, 224, 155, 0.26), rgba(212, 175, 55, 0.14));
+      transform: translateY(-1px) scale(1.03);
+      animation: activeTurnBlink 1.35s ease-in-out infinite;
+    }
+    .player-pill.active::before {
+      content: '';
+      position: absolute;
+      inset: -4px;
+      border-radius: 999px;
+      border: 2px solid rgba(243, 224, 155, 0.85);
+      pointer-events: none;
+      animation: activeHaloRing 1.35s ease-out infinite;
+    }
+    .player-pill.active::after {
+      content: '';
+      position: absolute;
+      inset: -10px;
+      border-radius: 999px;
+      background: radial-gradient(circle, rgba(243, 224, 155, 0.34) 0%, rgba(212, 175, 55, 0.08) 60%, transparent 75%);
+      z-index: -1;
+      pointer-events: none;
+      animation: activeHaloGlow 1.35s ease-in-out infinite;
+    }
+    .player-pill.active .dot {
+      animation: activeDotPulse 1.35s ease-in-out infinite;
+    }
+    @keyframes activeTurnBlink {
+      0%, 100% {
+        box-shadow: 0 0 14px rgba(243, 224, 155, 0.45), 0 0 28px rgba(212, 175, 55, 0.28), inset 0 0 10px rgba(243, 224, 155, 0.25);
+        filter: brightness(1);
+      }
+      50% {
+        box-shadow: 0 0 26px rgba(255, 240, 175, 0.95), 0 0 48px rgba(212, 175, 55, 0.65), inset 0 0 16px rgba(255, 240, 175, 0.5);
+        filter: brightness(1.18);
+      }
+    }
+    @keyframes activeHaloRing {
+      0% { transform: scale(0.98); opacity: 0.95; }
+      70% { transform: scale(1.08); opacity: 0.25; }
+      100% { transform: scale(1.12); opacity: 0; }
+    }
+    @keyframes activeHaloGlow {
+      0%, 100% { opacity: 0.55; transform: scale(0.97); }
+      50% { opacity: 1; transform: scale(1.06); }
+    }
+    @keyframes activeDotPulse {
+      0%, 100% { transform: scale(1); box-shadow: 0 0 6px rgba(243, 224, 155, 0.5); }
+      50% { transform: scale(1.22); box-shadow: 0 0 14px rgba(255, 240, 175, 1); }
     }
     .turn-timer {
       display: none;
@@ -237,15 +287,6 @@
     }
     .score-circle.show {
       display: flex;
-    }
-    .turn-msg {
-      color: var(--gold-light);
-      font-size: 15.5px;
-      font-weight: 800;
-      text-align: center;
-      min-width: 160px;
-      letter-spacing: 0.2px;
-      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
     }
 
     /* Main Board Container */
@@ -603,7 +644,6 @@
     </div>
     <div class="status-center">
       <div class="score-circle" id="scoreWhite" title="امتیاز بازیکن سفید">0</div>
-      <div class="turn-msg" id="turnMsg">برای شروع یک حالت بازی انتخاب کنید</div>
       <div class="score-circle" id="scoreBlack" title="امتیاز بازیکن مشکی">0</div>
     </div>
     <div class="player-pill" id="pillBlack">
@@ -889,7 +929,7 @@
       }
 
       isAutoPlayingTimeout = false;
-      render(`زمان تمام شد! (${timeouts[p]}/3) — هوش مصنوعی این نوبت را بازی کرد`);
+      render();
       if (mode === 'online' && conn && conn.open) {
         conn.send({ type: 'state', state, bestOf, scores, legNumber, matchWinner, timeouts, playMode });
       }
@@ -1056,7 +1096,7 @@
       playDiceSound();
 
       if (!hasAnyLegalMove(state.turn)) {
-        render('حرکتی باقی نمانده — نوبت به حریف می‌رسد');
+        render();
         if (mode === 'online' && conn && conn.open) conn.send({ type: 'state', state });
         scheduleEndTurn(1100);
         return;
@@ -1355,8 +1395,12 @@
       lastHitFx = null;
 
       // Pills & controls
-      $('pillWhite').classList.toggle('active', state.turn === 'w');
-      $('pillBlack').classList.toggle('active', state.turn === 'b');
+      const isWhiteTurn = !state.winner && state.turn === 'w';
+      const isBlackTurn = !state.winner && state.turn === 'b';
+      $('pillWhite').classList.toggle('active', isWhiteTurn);
+      $('pillBlack').classList.toggle('active', isBlackTurn);
+      $('pillWhite').dataset.turnActive = isWhiteTurn ? '1' : '0';
+      $('pillBlack').dataset.turnActive = isBlackTurn ? '1' : '0';
       $('btnRoll').disabled = !canControlCurrentTurn() || state.rolled;
       $('btnResign').disabled = !!state.winner;
 
@@ -1400,11 +1444,11 @@
       }
 
       if (customMsg) {
-        $('turnMsg').textContent = customMsg;
+        
       } else if (state.turn === 'w') {
-        $('turnMsg').textContent = state.rolled ? 'نوبت سفید: مهره را انتخاب و حرکت دهید' : 'نوبت سفید: تاس بریزید';
+        
       } else {
-        $('turnMsg').textContent = mode === 'ai' ? 'هوش مصنوعی در حال حرکت است...' : (state.rolled ? 'نوبت مشکی: مهره را انتخاب و حرکت دهید' : 'نوبت مشکی: تاس بریزید');
+        
       }
     }
 
@@ -1482,7 +1526,7 @@
           clearTimers();
           state = initialBoardState || initialState();
           selected = null;
-          render('منتظر حرکت بازیکن سفید...');
+          render();
         }
       }, 450);
     }
