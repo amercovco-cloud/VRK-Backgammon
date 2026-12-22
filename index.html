@@ -623,6 +623,152 @@
     }
     .lobby-status { font-size: 13px; color: var(--gold-light); min-height: 20px; }
     .divider { height: 1px; background: rgba(243, 224, 155, 0.16); margin: 2px 0; }
+  
+    /* Responsive Mobile Layout (Redmi Note 14 & narrow portrait screens) */
+    @media (max-width: 700px) {
+      .topbar {
+        margin-top: 8px;
+        padding: 8px 12px;
+        border-radius: 16px;
+      }
+      .brand-logo-img {
+        width: 44px;
+        height: 44px;
+      }
+      .brand-title {
+        font-size: 19px;
+      }
+
+      .status-bar {
+        padding: 8px 10px;
+        gap: 8px;
+        flex-wrap: nowrap;
+        justify-content: space-between;
+        align-items: center;
+      }
+      .player-pill {
+        padding: 4px 8px;
+        gap: 5px;
+        font-size: 11.5px;
+        flex: 1 1 0;
+        min-width: 0;
+        justify-content: flex-start;
+      }
+      .player-pill span:not(.dot):not(.turn-timer):not(.timeout-badge) {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .status-center {
+        flex: 0 0 auto;
+        min-width: 0;
+        gap: 6px;
+      }
+      .score-circle {
+        width: 26px;
+        height: 26px;
+        font-size: 13px;
+      }
+      .turn-timer {
+        font-size: 10.5px;
+        padding: 1px 6px;
+        min-width: 32px;
+      }
+
+      .board-wrap {
+        margin: 10px auto 16px;
+        gap: 10px;
+      }
+      .board-frame {
+        aspect-ratio: auto;
+        min-height: 310px;
+        max-height: none;
+        border-radius: 18px;
+        padding: 20px 6px;
+        grid-template-columns: 1fr clamp(24px, 6.2vw, 34px) 1fr clamp(38px, 9.8vw, 50px);
+        gap: 4px;
+      }
+      .point.top { padding-top: 2px; }
+      .point.bottom { padding-bottom: 2px; }
+      .checker {
+        width: clamp(16px, 4.3vw, 24px);
+        height: clamp(16px, 4.3vw, 24px);
+        font-size: 9.5px;
+        margin: -2px 0;
+        border-width: 1.5px;
+      }
+      .pt-num {
+        font-size: 10px;
+      }
+      .point.top .pt-num { top: -15px; }
+      .point.bottom .pt-num { bottom: -15px; }
+      .bar {
+        padding: 8px 1px;
+      }
+      .bar-slot {
+        min-height: 34px;
+      }
+      .tray-count { font-size: 13px; }
+      .tray-lbl { font-size: 8.5px; line-height: 1.15; }
+
+      /* Unified, aligned Controls Bar on mobile (fixes staggered up/down buttons) */
+      .controls {
+        padding: 10px 12px;
+        border-radius: 16px;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        align-items: center;
+        justify-items: stretch;
+        gap: 8px 10px;
+      }
+      .controls .dice-box {
+        grid-column: 1 / -1;
+        justify-content: center;
+        min-height: 40px;
+        gap: 8px;
+        order: -1;
+      }
+      .controls .die {
+        width: 38px;
+        height: 38px;
+        font-size: 19px;
+        border-radius: 10px;
+      }
+      .controls .btn {
+        width: 100%;
+        min-height: 42px;
+        padding: 8px 10px;
+        font-size: 12.5px;
+        border-radius: 12px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        white-space: nowrap;
+        transform: none !important;
+      }
+      .controls #modeBadge {
+        grid-column: 1 / -1;
+        text-align: center;
+        font-size: 11.5px;
+        padding-top: 2px;
+      }
+
+      /* Modals on narrow screens */
+      .modal {
+        padding: 20px 16px;
+        border-radius: 20px;
+        gap: 12px;
+      }
+      .modal h2 { font-size: 19px; }
+      .input-group {
+        flex-direction: column;
+      }
+      .input-group .btn {
+        width: 100%;
+      }
+    }
+
   </style>
 </head>
 <body>
