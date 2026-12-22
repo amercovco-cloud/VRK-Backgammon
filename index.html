@@ -149,6 +149,41 @@
       background: rgba(212, 175, 55, 0.15);
       box-shadow: 0 0 14px rgba(212, 175, 55, 0.22);
     }
+    .turn-timer {
+      display: none;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(212, 175, 55, 0.2);
+      color: var(--gold-light);
+      border: 1px solid var(--gold);
+      direction: ltr;
+      min-width: 38px;
+      text-align: center;
+    }
+    .turn-timer.show { display: inline-block; }
+    .turn-timer.danger {
+      background: rgba(224, 90, 71, 0.25);
+      color: #ffd0c9;
+      border-color: var(--danger);
+      animation: timerPulse 0.8s infinite;
+    }
+    @keyframes timerPulse {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.08); }
+    }
+    .timeout-badge {
+      display: none;
+      font-size: 11px;
+      font-weight: 700;
+      color: #ffb3a8;
+      background: rgba(224, 90, 71, 0.18);
+      border: 1px solid rgba(224, 90, 71, 0.45);
+      padding: 1px 6px;
+      border-radius: 999px;
+    }
+    .timeout-badge.show { display: inline-block; }
     .dot {
       width: 14px;
       height: 14px;
@@ -516,7 +551,6 @@
       <button class="btn" id="btnSound" title="قطع/وصل صدا">🔊 صدا</button>
       <button class="btn" id="btnLobby">اتاق آنلاین</button>
       <button class="btn" id="btnMenu">منوی اصلی</button>
-      <button class="btn btn-primary" id="btnNew">شروع مجدد</button>
     </div>
   </header>
 
@@ -524,11 +558,15 @@
     <div class="player-pill" id="pillWhite">
       <span class="dot white"></span>
       <span id="lblWhite">سفید (شما)</span>
+      <span class="timeout-badge" id="toWhite" title="تعداد اتمام زمان">0/3</span>
+      <span class="turn-timer" id="timerWhite">15s</span>
     </div>
     <div class="turn-msg" id="turnMsg">برای شروع یک حالت بازی انتخاب کنید</div>
     <div class="player-pill" id="pillBlack">
       <span class="dot black"></span>
       <span id="lblBlack">مشکی (حریف)</span>
+      <span class="timeout-badge" id="toBlack" title="تعداد اتمام زمان">0/3</span>
+      <span class="turn-timer" id="timerBlack">15s</span>
     </div>
   </section>
 
@@ -614,6 +652,34 @@
       <h2>اتاق انتظار آنلاین</h2>
       <p>اتاق بسازید و کد را برای دوستتان بفرستید، یا با کد دوستتان وارد شوید.</p>
 
+      <div class="match-length-box" style="display:flex; flex-direction:column; gap:8px; padding:10px 14px; border-radius:14px; background:rgba(0,0,0,0.28); border:1px solid var(--glass-border);">
+        <div style="font-size:13px; font-weight:700; color:var(--gold-light);">تعداد دست بازی</div>
+        <div style="display:flex; justify-content:center; gap:24px; font-size:14px;">
+          <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+            <input type="radio" name="matchBestOf" value="1" checked style="accent-color:var(--gold); cursor:pointer;" />
+            <span>۱ دست</span>
+          </label>
+          <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+            <input type="radio" name="matchBestOf" value="3" style="accent-color:var(--gold); cursor:pointer;" />
+            <span>۳ دست</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="match-length-box" style="display:flex; flex-direction:column; gap:8px; padding:10px 14px; border-radius:14px; background:rgba(0,0,0,0.28); border:1px solid var(--glass-border);">
+        <div style="font-size:13px; font-weight:700; color:var(--gold-light);">حالت بازی :</div>
+        <div style="display:flex; justify-content:center; gap:24px; font-size:14px;">
+          <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+            <input type="radio" name="gamePlayMode" value="normal" checked style="accent-color:var(--gold); cursor:pointer;" />
+            <span>عادی</span>
+          </label>
+          <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+            <input type="radio" name="gamePlayMode" value="pro" style="accent-color:var(--gold); cursor:pointer;" />
+            <span>حالت حرفه‌ای</span>
+          </label>
+        </div>
+      </div>
+
       <button class="btn btn-primary" id="btnHost">ساخت اتاق جدید (Host)</button>
       <div id="hostInfo" style="display:none; flex-direction:column; gap:8px;">
         <div style="font-size:12px; color:var(--text-muted);">کد اتاق شما:</div>
@@ -638,6 +704,7 @@
     <div class="modal">
       <h2 id="winTitle">پایان بازی!</h2>
       <p id="winDesc"></p>
+      <div id="seriesScoreText" style="font-size:13.5px; color:var(--gold-light); font-weight:700;"></div>
       <button class="btn btn-primary" id="btnPlayAgain">بازی دوباره</button>
     </div>
   </div>
@@ -654,10 +721,154 @@
     let turnTimer = null;
     let aiTimer = null;
     let isEndingTurn = false;
+    let bestOf = 1; // 1 or 3
+    let playMode = 'normal'; // 'normal' | 'pro'
+    const PRO_TURN_SECONDS = 15;
+    let proInterval = null;
+    let proTimeLeft = 0;
+    let timeouts = { w: 0, b: 0 };
+    let isAutoPlayingTimeout = false;
+    let scores = { w: 0, b: 0 };
+    let legNumber = 1;
+    let matchWinner = null;
+
+    function getSelectedBestOf() {
+      const checked = document.querySelector('input[name="matchBestOf"]:checked');
+      const val = checked ? parseInt(checked.value, 10) : 1;
+      return val === 3 ? 3 : 1;
+    }
+
+    function getSelectedPlayMode() {
+      const checked = document.querySelector('input[name="gamePlayMode"]:checked');
+      return checked && checked.value === 'pro' ? 'pro' : 'normal';
+    }
+
+    function neededWinsForMatch() {
+      return bestOf === 3 ? 2 : 1;
+    }
+
+    function resetMatchSeries(newBestOf = 1) {
+      bestOf = newBestOf === 3 ? 3 : 1;
+      scores = { w: 0, b: 0 };
+      legNumber = 1;
+      matchWinner = null;
+      timeouts = { w: 0, b: 0 };
+    }
+
+    function stopProTimer() {
+      if (proInterval) { clearInterval(proInterval); proInterval = null; }
+      isAutoPlayingTimeout = false;
+      updateProTimerUI();
+    }
+
+    function updateProTimerUI() {
+      const tw = $('timerWhite'), tb = $('timerBlack');
+      const tow = $('toWhite'), tob = $('toBlack');
+      if (!tw || !tb || !tow || !tob) return;
+
+      const showPro = (playMode === 'pro');
+      tow.classList.toggle('show', showPro);
+      tob.classList.toggle('show', showPro);
+      tow.textContent = `${timeouts.w || 0}/3`;
+      tob.textContent = `${timeouts.b || 0}/3`;
+
+      const showCountdown = showPro && state && state.rolled && !state.winner && !isEndingTurn && proTimeLeft > 0;
+      const isW = state && state.turn === 'w';
+      const isB = state && state.turn === 'b';
+
+      tw.classList.toggle('show', showCountdown && isW);
+      tb.classList.toggle('show', showCountdown && isB);
+
+      if (showCountdown) {
+        const activeEl = isW ? tw : tb;
+        activeEl.textContent = `${proTimeLeft}s`;
+        activeEl.classList.toggle('danger', proTimeLeft <= 5);
+      } else {
+        tw.classList.remove('danger');
+        tb.classList.remove('danger');
+      }
+    }
+
+    function startProTimer() {
+      stopProTimer();
+      if (playMode !== 'pro' || !state.rolled || state.winner || isEndingTurn) return;
+      proTimeLeft = PRO_TURN_SECONDS;
+      updateProTimerUI();
+      proInterval = setInterval(() => {
+        if (playMode !== 'pro' || !state.rolled || state.winner || isEndingTurn) {
+          stopProTimer();
+          return;
+        }
+        proTimeLeft--;
+        updateProTimerUI();
+        if (proTimeLeft <= 0) {
+          clearInterval(proInterval);
+          proInterval = null;
+          if (canControlCurrentTurn()) {
+            handleProTimeout();
+          }
+        }
+      }, 1000);
+    }
+
+    function handleProTimeout() {
+      if (state.winner || isEndingTurn || isAutoPlayingTimeout) return;
+      const p = state.turn;
+      isAutoPlayingTimeout = true;
+      timeouts[p] = (timeouts[p] || 0) + 1;
+      updateProTimerUI();
+
+      // Auto-play remaining dice for this player using AI scoring
+      const legal = getAllLegalMoves(p);
+      while (unusedDice().length > 0 && !state.winner) {
+        const movesNow = getAllLegalMoves(p);
+        if (!movesNow.length) break;
+        movesNow.sort((a, b) => scoreAIMoveForPlayer(b, p) - scoreAIMoveForPlayer(a, p));
+        applyMove(movesNow[0], true);
+      }
+
+      if (state.winner) {
+        isAutoPlayingTimeout = false;
+        return;
+      }
+
+      // If player timed out 3 times, they automatically forfeit this leg!
+      if (timeouts[p] >= 3) {
+        const winner = p === 'w' ? 'b' : 'w';
+        isAutoPlayingTimeout = false;
+        finalizeLegWinner(winner, 'timeout');
+        if (mode === 'online' && conn && conn.open) {
+          conn.send({ type: 'resign', winner, reason: 'timeout', scores, matchWinner, legNumber, bestOf, timeouts, playMode });
+        }
+        return;
+      }
+
+      isAutoPlayingTimeout = false;
+      render(`زمان تمام شد! (${timeouts[p]}/3) — هوش مصنوعی این نوبت را بازی کرد`);
+      if (mode === 'online' && conn && conn.open) {
+        conn.send({ type: 'state', state, bestOf, scores, legNumber, matchWinner, timeouts, playMode });
+      }
+      scheduleEndTurn(600);
+    }
+
+    function scoreAIMoveForPlayer(m, p) {
+      let s = 0;
+      if (m.to === 'off') s += 100;
+      if (m.from === 'bar') s += 60;
+      if (typeof m.to === 'number') {
+        const oppSingle = p === 'w' ? -1 : 1;
+        const ownSingle = p === 'w' ? 1 : -1;
+        if (state.points[m.to] === oppSingle) s += 45;
+        if (state.points[m.to] === ownSingle) s += 28;
+        s += (p === 'w' ? (25 - m.to) : m.to) * 0.4;
+      }
+      return s + Math.random() * 5;
+    }
 
     function clearTimers() {
       if (turnTimer) { clearTimeout(turnTimer); turnTimer = null; }
       if (aiTimer) { clearTimeout(aiTimer); aiTimer = null; }
+      stopProTimer();
       isEndingTurn = false;
     }
 
@@ -762,14 +973,18 @@
       };
     }
 
-    function resetGame(sendSync = false) {
+    function resetGame(sendSync = false, isNewMatch = false) {
       clearTimers();
+      if (isNewMatch) {
+        resetMatchSeries(bestOf);
+      }
+      timeouts = { w: 0, b: 0 };
       state = initialState();
       selected = null;
       $('winModal').classList.add('hidden');
       render();
       if (mode === 'online' && sendSync && conn && conn.open) {
-        conn.send({ type: 'state', state });
+        conn.send({ type: 'state', state, bestOf, scores, legNumber, matchWinner, playMode, timeouts });
       }
       if (mode === 'ai' && state.turn === 'b') {
         aiTimer = setTimeout(aiTurn, 600);
@@ -803,7 +1018,8 @@
       }
 
       render();
-      if (mode === 'online' && conn && conn.open) conn.send({ type: 'state', state });
+      startProTimer();
+      if (mode === 'online' && conn && conn.open) conn.send({ type: 'state', state, playMode, timeouts });
     }
 
     function endTurn() {
@@ -889,7 +1105,7 @@
       return getAllLegalMoves(player).length > 0;
     }
 
-    function applyMove(move) {
+    function applyMove(move, isAutoTimeout = false) {
       const p = state.turn;
       if (move.from === 'bar') {
         state.bar[p]--;
@@ -926,21 +1142,19 @@
       selected = null;
 
       if (state.off[p] >= 15) {
-        state.winner = p;
-        state.winReason = 'normal';
-        playWinSound();
-        render();
-        if (mode === 'online' && conn && conn.open) conn.send({ type: 'state', state });
+        finalizeLegWinner(p, 'normal');
         return;
       }
 
+      if (isAutoTimeout) return;
       if (unusedDice().length === 0 || !hasAnyLegalMove(p)) {
+        stopProTimer();
         render();
-        if (mode === 'online' && conn && conn.open) conn.send({ type: 'state', state });
+        if (mode === 'online' && conn && conn.open) conn.send({ type: 'state', state, playMode, timeouts });
         scheduleEndTurn(450);
       } else {
         render();
-        if (mode === 'online' && conn && conn.open) conn.send({ type: 'state', state });
+        if (mode === 'online' && conn && conn.open) conn.send({ type: 'state', state, playMode, timeouts });
       }
     }
 
@@ -1101,17 +1315,34 @@
       $('btnRoll').disabled = !canControlCurrentTurn() || state.rolled;
       $('btnResign').disabled = !!state.winner;
 
-      const modeText = mode === 'ai' ? 'حالت: تک‌نفره (AI)' : mode === 'local' ? 'حالت: دونفره محلی' : `حالت: آنلاین (${myRole === 'w' ? 'سفید' : 'مشکی'})`;
-      $('modeBadge').textContent = modeText;
+      const baseMode = mode === 'ai' ? 'حالت: تک‌نفره (AI)' : mode === 'local' ? 'حالت: دونفره محلی' : `حالت: آنلاین (${myRole === 'w' ? 'سفید' : 'مشکی'})`;
+      const playModeText = playMode === 'pro' ? ' | حرفه‌ای (تایمر)' : ' | عادی';
+      const seriesText = bestOf === 3 ? ` | دست ${legNumber} از ۳ (${scores.w}-${scores.b})` : '';
+      $('modeBadge').textContent = baseMode + playModeText + seriesText;
+      updateProTimerUI();
 
       if (state.winner) {
-        $('winTitle').textContent = state.winner === 'w' ? 'مهره‌های سفید برنده شدند!' : 'مهره‌های مشکی برنده شدند!';
+        const winnerSide = state.winner === 'w' ? 'سفید' : 'مشکی';
+        if (matchWinner) {
+          $('winTitle').textContent = `قهرمان مسابقه: مهره‌های ${winnerSide}!`;
+        } else {
+          $('winTitle').textContent = `برنده دست ${legNumber}: مهره‌های ${winnerSide}!`;
+        }
         if (state.winReason === 'resign') {
           const loser = state.winner === 'w' ? 'مشکی' : 'سفید';
           $('winDesc').textContent = `بازیکن ${loser} از ادامه بازی انصراف داد.`;
+        } else if (state.winReason === 'timeout') {
+          const loser = state.winner === 'w' ? 'مشکی' : 'سفید';
+          $('winDesc').textContent = `زمان بازیکن ${loser} سه بار به پایان رسید و بازی به صورت خودکار به نفع حریف تمام شد.`;
         } else {
           $('winDesc').textContent = 'تمام ۱۵ مهره با موفقیت از تخته خارج شدند.';
         }
+        if (bestOf === 3) {
+          $('seriesScoreText').textContent = `نتیجه کلی (۳ دست): سفید ${scores.w} - ${scores.b} مشکی`;
+        } else {
+          $('seriesScoreText').textContent = `مسابقه ۱ دستی`;
+        }
+        $('btnPlayAgain').textContent = matchWinner ? 'بازگشت به منوی اصلی' : `شروع دست ${legNumber + 1}`;
         $('winModal').classList.remove('hidden');
       }
 
@@ -1193,7 +1424,7 @@
         $('lobbyModal').classList.add('hidden');
         $('menuModal').classList.add('hidden');
         if (isHost) {
-          resetGame(true);
+          resetGame(true, true);
         } else {
           clearTimers();
           state = initialBoardState || initialState();
@@ -1272,24 +1503,61 @@
         if (!data || data.from === myClientId) return;
 
         if (isHost && data.type === 'join') {
+          bestOf = getSelectedBestOf();
+          playMode = getSelectedPlayMode();
+          resetMatchSeries(bestOf);
           const freshState = initialState();
-          client.publish(topic, JSON.stringify({ type: 'welcome', from: myClientId, state: freshState }), { qos: 1 });
+          client.publish(topic, JSON.stringify({
+            type: 'welcome',
+            from: myClientId,
+            state: freshState,
+            bestOf,
+            playMode,
+            timeouts,
+            scores,
+            legNumber,
+            matchWinner
+          }), { qos: 1 });
           if (!onlineConnected) enterOnlineGame(true, freshState);
         } else if (!isHost && data.type === 'welcome' && !onlineConnected) {
+          bestOf = data.bestOf === 3 ? 3 : 1;
+          playMode = data.playMode === 'pro' ? 'pro' : 'normal';
+          timeouts = data.timeouts || { w: 0, b: 0 };
+          scores = data.scores || { w: 0, b: 0 };
+          legNumber = data.legNumber || 1;
+          matchWinner = data.matchWinner || null;
           enterOnlineGame(false, data.state);
         } else if (data.type === 'resign' && onlineConnected) {
           if (!state.winner) {
-            clearTimers();
-            state.winner = data.winner;
-            state.winReason = 'resign';
-            playWinSound();
-            render();
+            if (data.scores) scores = data.scores;
+            if (data.bestOf) bestOf = data.bestOf;
+            if (data.playMode) playMode = data.playMode;
+            if (data.timeouts) timeouts = data.timeouts;
+            if (data.legNumber) legNumber = data.legNumber;
+            matchWinner = data.matchWinner || data.winner;
+            finalizeLegWinner(data.winner, data.reason || 'resign');
           }
+        } else if (data.type === 'next_leg' && onlineConnected) {
+          bestOf = data.bestOf || bestOf;
+          if (data.playMode) playMode = data.playMode;
+          scores = data.scores || scores;
+          legNumber = data.legNumber || (legNumber + 1);
+          matchWinner = null;
+          resetGame(false, false);
         } else if (data.type === 'state' && data.state && onlineConnected) {
           clearTimers();
+          if (data.bestOf) bestOf = data.bestOf;
+          if (data.playMode) playMode = data.playMode;
+          if (data.timeouts) timeouts = data.timeouts;
+          if (data.scores) scores = data.scores;
+          if (data.legNumber) legNumber = data.legNumber;
+          matchWinner = data.matchWinner || null;
           state = data.state;
           selected = null;
           render();
+          if (playMode === 'pro' && state.rolled && !state.winner && state.turn === myRole) {
+            startProTimer();
+          }
         }
       });
 
@@ -1300,6 +1568,9 @@
 
     function hostRoom() {
       cleanupPeer();
+      bestOf = getSelectedBestOf();
+      playMode = getSelectedPlayMode();
+      resetMatchSeries(bestOf);
       myRole = 'w';
       const code = 'VRK-' + Math.floor(1000 + Math.random() * 9000);
       $('hostInfo').style.display = 'none';
@@ -1324,6 +1595,20 @@
       connectMqtt(code, false, 0);
     }
 
+    function finalizeLegWinner(winner, reason) {
+      if (state.winner) return;
+      clearTimers();
+      state.winner = winner;
+      state.winReason = reason;
+      scores[winner] = (scores[winner] || 0) + 1;
+      const needed = neededWinsForMatch();
+      if (scores[winner] >= needed) {
+        matchWinner = winner;
+      }
+      playWinSound();
+      render();
+    }
+
     function resignGame() {
       if (state.winner) return;
       if (!confirm('آیا از انصراف و واگذاری بازی به حریف مطمئن هستید؟')) return;
@@ -1337,13 +1622,10 @@
         loser = myRole;
       }
       const winner = loser === 'w' ? 'b' : 'w';
-      state.winner = winner;
-      state.winReason = 'resign';
-      playWinSound();
+      finalizeLegWinner(winner, 'resign');
       if (mode === 'online' && conn && conn.open) {
-        conn.send({ type: 'resign', winner });
+        conn.send({ type: 'resign', winner, scores, matchWinner, legNumber, bestOf });
       }
-      render();
     }
 
     // Event Bindings
@@ -1351,8 +1633,20 @@
     $('barArea').onclick = onBarClick;
     $('trayWhite').onclick = () => onTrayClick('w');
     $('trayBlack').onclick = () => onTrayClick('b');
-    $('btnNew').onclick = () => resetGame(mode === 'online');
-    $('btnPlayAgain').onclick = () => resetGame(mode === 'online');
+    $('btnPlayAgain').onclick = () => {
+      if (matchWinner) {
+        cleanupPeer();
+        resetMatchSeries(1);
+        $('winModal').classList.add('hidden');
+        $('menuModal').classList.remove('hidden');
+        return;
+      }
+      legNumber += 1;
+      resetGame(false, false);
+      if (mode === 'online' && conn && conn.open) {
+        conn.send({ type: 'next_leg', bestOf, scores, legNumber });
+      }
+    };
     $('btnMenu').onclick = () => $('menuModal').classList.remove('hidden');
     $('btnLobby').onclick = () => $('lobbyModal').classList.remove('hidden');
     $('btnResign').onclick = resignGame;
