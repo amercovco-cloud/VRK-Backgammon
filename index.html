@@ -1022,14 +1022,26 @@
       timeouts = { w: 0, b: 0 };
     }
 
+    let rollTimerOwnerTurn = null;
+    let rollTimerOwnerLeg = null;
+
     function stopProTimer() {
       if (proInterval) { clearInterval(proInterval); proInterval = null; }
       isAutoPlayingTimeout = false;
       updateProTimerUI();
-      if (isRollTimerMode() && canControlCurrentTurn() && !state.rolled && !state.winner && !isEndingTurn) {
-        if (!rollInterval) startRollTimer();
-      } else {
+      syncRollTimerForCurrentTurn();
+    }
+
+    function syncRollTimerForCurrentTurn() {
+      const shouldRun = isRollTimerMode() && canControlCurrentTurn() && !state.rolled && !state.winner && !isEndingTurn;
+      if (!shouldRun) {
         stopRollTimer();
+        return;
+      }
+      if (!rollInterval || rollTimerOwnerTurn !== state.turn || rollTimerOwnerLeg !== legNumber) {
+        startRollTimer();
+      } else {
+        updateRollTimerUI();
       }
     }
 
@@ -1144,7 +1156,7 @@
     let rollTimeLeft = 0;
 
     function isRollTimerMode() {
-      return mode === 'online' || mode === 'ai';
+      return mode === 'online' || mode === 'ai' || mode === 'local';
     }
 
     function stopRollTimer() {
@@ -1153,6 +1165,8 @@
         rollInterval = null;
       }
       rollTimeLeft = 0;
+      rollTimerOwnerTurn = null;
+      rollTimerOwnerLeg = null;
       updateRollTimerUI();
     }
 
@@ -1176,6 +1190,8 @@
       stopRollTimer();
       if (!isRollTimerMode() || !canControlCurrentTurn() || state.rolled || state.winner || isEndingTurn) return;
       rollTimeLeft = ROLL_TIMEOUT_SECONDS;
+      rollTimerOwnerTurn = state.turn;
+      rollTimerOwnerLeg = legNumber;
       updateRollTimerUI();
       rollInterval = setInterval(() => {
         if (!isRollTimerMode() || !canControlCurrentTurn() || state.rolled || state.winner || isEndingTurn) {
@@ -1371,13 +1387,15 @@
 
     function endTurn() {
       clearTimers();
+      stopRollTimer();
       if (state.winner) return;
       state.turn = state.turn === 'w' ? 'b' : 'w';
       state.dice = [];
       state.rolled = false;
       selected = null;
       render();
-      if (mode === 'online' && conn && conn.open) conn.send({ type: 'state', state });
+      syncRollTimerForCurrentTurn();
+      if (mode === 'online' && conn && conn.open) conn.send({ type: 'state', state, bestOf, scores, legNumber, matchWinner, playMode, timeouts });
       if (mode === 'ai' && state.turn === 'b') {
         aiTimer = setTimeout(aiTurn, 650);
       }
@@ -1695,6 +1713,7 @@
         sb.textContent = scores.b || 0;
       }
       updateProTimerUI();
+      syncRollTimerForCurrentTurn();
 
       if (state.winner) {
         const winnerSide = state.winner === 'w' ? 'سفید' : 'مشکی';
