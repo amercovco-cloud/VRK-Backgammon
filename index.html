@@ -1803,14 +1803,18 @@
           try {
             const d=JSON.parse(payload.toString()); if(!d.room)return;
             const rooms=window.__vrkLiveRooms||(window.__vrkLiveRooms={});
-            if(d.active===false) delete rooms[d.room]; else rooms[d.room]=d;
+            const fresh = d.updated && (Date.now()-Number(d.updated)) < 45000;
+            if(d.active===false || !fresh) delete rooms[d.room]; else rooms[d.room]=d;
             renderLiveRooms();
           } catch {}
         });
       }; connect();
     }
     function renderLiveRooms() {
-      const host=$('liveRoomsList'), rooms=Object.values(window.__vrkLiveRooms||{});
+      const registry=window.__vrkLiveRooms||(window.__vrkLiveRooms={});
+      const now=Date.now();
+      Object.keys(registry).forEach(code=>{if(!registry[code].updated || now-Number(registry[code].updated)>45000) delete registry[code];});
+      const host=$('liveRoomsList'), rooms=Object.values(registry);
       $('liveRoomCount').textContent='('+rooms.length+')';
       if(!rooms.length){host.innerHTML='<div style="color:var(--text-muted);">در حال حاضر اتاق فعالی برای تماشا وجود ندارد.</div>';return;}
       host.innerHTML='';
@@ -1912,6 +1916,9 @@
     function cleanupPeer() {
       clearConnectTimeout();
       setOnlineButtonsBusy(false);
+      // Remove the retained room entry before the host disconnects.
+      if (roomHeartbeat) { clearInterval(roomHeartbeat); roomHeartbeat = null; }
+      if (onlineConnected && myRole === 'w') publishRoomPresence(false);
       onlineConnected = false;
       currentRoom = null;
       conn = null;
@@ -1926,6 +1933,11 @@
       setOnlineButtonsBusy(false);
       onlineConnected = true;
       mode = 'online';
+      if (isHost) {
+        publishRoomPresence(true);
+        if (roomHeartbeat) clearInterval(roomHeartbeat);
+        roomHeartbeat = setInterval(() => publishRoomPresence(true), 12000);
+      }
       conn = createOnlineConnProxy();
       $('lblWhite').textContent = isHost ? 'سفید (شما)' : 'سفید (حریف)';
       $('lblBlack').textContent = isHost ? 'مشکی (حریف)' : 'مشکی (شما)';
@@ -2267,6 +2279,8 @@
     // Init
     state = initialState();
     render();
+    // Keep the public live-room list subscribed while the main menu is open.
+    startRoomBrowser();
     const params = new URLSearchParams(location.search);
     if (params.get('room')) {
       $('menuModal').classList.add('hidden');
