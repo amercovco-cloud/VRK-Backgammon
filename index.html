@@ -769,6 +769,42 @@
       }
     }
 
+  
+/* نوار زمانی ۴۵ ثانیه‌ای دور دکمه ریختن تاس */
+.roll-btn-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px;
+  border-radius: 15px;
+  background: transparent;
+}
+.roll-btn-wrap.timer-active {
+  --roll-pct: 100%;
+  --roll-color: #a855f7;
+  background: conic-gradient(
+    var(--roll-color) var(--roll-pct),
+    rgba(255, 255, 255, 0.14) var(--roll-pct)
+  );
+  box-shadow: 0 0 14px rgba(168, 85, 247, 0.35);
+  transition: box-shadow 0.25s ease;
+}
+.roll-btn-wrap.timer-active.danger {
+  --roll-color: #ef4444;
+  box-shadow: 0 0 18px rgba(239, 68, 68, 0.65);
+  animation: rollTimerPulse 0.9s ease-in-out infinite;
+}
+.roll-btn-wrap .btn-primary {
+  position: relative;
+  z-index: 1;
+  border-radius: 12px;
+}
+@keyframes rollTimerPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.03); }
+}
+
   </style>
 </head>
 <body>
@@ -837,7 +873,7 @@
     </div>
 
     <div class="controls glass">
-      <button class="btn btn-primary" id="btnRoll" disabled>ریختن تاس 🎲</button>
+      <div class="roll-btn-wrap" id="rollBtnWrap"><button class="btn btn-primary" id="btnRoll" disabled>ریختن تاس 🎲</button></div>
       <div class="dice-box" id="diceBox"></div>
       <button class="btn btn-danger" id="btnResign" disabled>انصراف از بازی 🏳️</button>
       <button class="btn" id="btnSound" title="قطع/وصل صدا">🔊 صدا</button>
@@ -990,6 +1026,11 @@
       if (proInterval) { clearInterval(proInterval); proInterval = null; }
       isAutoPlayingTimeout = false;
       updateProTimerUI();
+      if (isRollTimerMode() && canControlCurrentTurn() && !state.rolled && !state.winner && !isEndingTurn) {
+        if (!rollInterval) startRollTimer();
+      } else {
+        stopRollTimer();
+      }
     }
 
     function updateProTimerUI() {
@@ -1022,6 +1063,7 @@
 
     function startProTimer() {
       stopProTimer();
+      stopRollTimer();
       if (playMode !== 'pro' || !state.rolled || state.winner || isEndingTurn) return;
       proTimeLeft = PRO_TURN_SECONDS;
       updateProTimerUI();
@@ -1094,6 +1136,80 @@
         s += (p === 'w' ? (25 - m.to) : m.to) * 0.4;
       }
       return s + Math.random() * 5;
+    }
+
+
+    const ROLL_TIMEOUT_SECONDS = 45;
+    let rollInterval = null;
+    let rollTimeLeft = 0;
+
+    function isRollTimerMode() {
+      return mode === 'online' || mode === 'ai';
+    }
+
+    function stopRollTimer() {
+      if (rollInterval) {
+        clearInterval(rollInterval);
+        rollInterval = null;
+      }
+      rollTimeLeft = 0;
+      updateRollTimerUI();
+    }
+
+    function updateRollTimerUI() {
+      const wrap = $('rollBtnWrap');
+      if (!wrap) return;
+      const active = isRollTimerMode() && canControlCurrentTurn() && !state.rolled && !state.winner && !isEndingTurn && rollTimeLeft > 0;
+      wrap.classList.toggle('timer-active', active);
+      if (!active) {
+        wrap.classList.remove('danger');
+        wrap.style.removeProperty('--roll-pct');
+        return;
+      }
+      const pct = Math.max(0, Math.min(100, (rollTimeLeft / ROLL_TIMEOUT_SECONDS) * 100));
+      wrap.style.setProperty('--roll-pct', `${pct}%`);
+      const isDanger = rollTimeLeft <= (ROLL_TIMEOUT_SECONDS / 3);
+      wrap.classList.toggle('danger', isDanger);
+    }
+
+    function startRollTimer() {
+      stopRollTimer();
+      if (!isRollTimerMode() || !canControlCurrentTurn() || state.rolled || state.winner || isEndingTurn) return;
+      rollTimeLeft = ROLL_TIMEOUT_SECONDS;
+      updateRollTimerUI();
+      rollInterval = setInterval(() => {
+        if (!isRollTimerMode() || !canControlCurrentTurn() || state.rolled || state.winner || isEndingTurn) {
+          stopRollTimer();
+          return;
+        }
+        rollTimeLeft--;
+        updateRollTimerUI();
+        if (rollTimeLeft <= 0) {
+          clearInterval(rollInterval);
+          rollInterval = null;
+          handleRollTimeout();
+        }
+      }, 1000);
+    }
+
+    function handleRollTimeout() {
+      if (state.winner || state.rolled || isEndingTurn) return;
+      const loser = state.turn;
+      const winner = loser === 'w' ? 'b' : 'w';
+      finalizeLegWinner(winner, 'roll_timeout');
+      if (mode === 'online' && conn && conn.open) {
+        conn.send({
+          type: 'resign',
+          winner,
+          reason: 'roll_timeout',
+          scores,
+          matchWinner,
+          legNumber,
+          bestOf,
+          timeouts,
+          playMode
+        });
+      }
     }
 
     function clearTimers() {
@@ -1593,6 +1709,9 @@
         } else if (state.winReason === 'timeout') {
           const loser = state.winner === 'w' ? 'مشکی' : 'سفید';
           $('winDesc').textContent = `زمان بازیکن ${loser} سه بار به پایان رسید و بازی به صورت خودکار به نفع حریف تمام شد.`;
+        } else if (state.winReason === 'roll_timeout') {
+          const loser = state.winner === 'w' ? 'مشکی' : 'سفید';
+          $('winDesc').textContent = `بازیکن ${loser} در مهلت ۴۵ ثانیه‌ای تاس نینداخت و این دست را واگذار کرد.`;
         } else {
           $('winDesc').textContent = 'تمام ۱۵ مهره با موفقیت از تخته خارج شدند.';
         }
