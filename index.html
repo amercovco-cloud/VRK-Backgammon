@@ -55,7 +55,9 @@
     }
 
     .spectator-readonly .board-frame, .spectator-readonly .board-wrap { cursor: default; }
-    .spectator-readonly #btnRoll, .spectator-readonly #btnResign, .spectator-readonly #btnMenu, .spectator-readonly #btnLobby { pointer-events:none !important; opacity:.5; }\n    .spectator-readonly .point, .spectator-readonly #barArea, .spectator-readonly #trayWhite, .spectator-readonly #trayBlack { pointer-events:none !important; }
+    .spectator-readonly #btnRoll, .spectator-readonly #btnResign, .spectator-readonly #btnMenu, .spectator-readonly #btnLobby { display:none !important; }
+    .spectator-readonly #btnSpectatorExit { display:inline-flex !important; }
+    .spectator-readonly .point, .spectator-readonly #barArea, .spectator-readonly #trayWhite, .spectator-readonly #trayBlack { pointer-events:none !important; }
     #spectatorBadge { display:none; align-items:center; gap:7px; padding:5px 12px; border-radius:999px; background:rgba(212,175,55,.16); border:1px solid var(--gold-dim); color:var(--gold-light); font-weight:700; font-size:12px; }
     #spectatorBadge.show { display:inline-flex; }
     /* Top Bar */
@@ -881,6 +883,7 @@
       <div class="dice-box" id="diceBox"></div>
       <button class="btn btn-danger" id="btnResign" disabled>انصراف از بازی 🏳️</button>
       <button class="btn" id="btnSound" title="قطع/وصل صدا">🔊 صدا</button>
+      <button class="btn btn-danger" id="btnSpectatorExit" style="display:none;">خروج از تماشا</button>
       <span id="modeBadge" style="font-size:12px; color:var(--text-muted);"></span>
     </div>
   </main>
@@ -1060,7 +1063,7 @@
       const tow = $('toWhite'), tob = $('toBlack');
       if (!tw || !tb || !tow || !tob) return;
 
-      const showPro = (playMode === 'pro');
+      const showPro = (mode === 'online' && playMode === 'pro');
       tow.classList.toggle('show', showPro);
       tob.classList.toggle('show', showPro);
       tow.textContent = `${timeouts.w || 0}/3`;
@@ -1166,7 +1169,7 @@
     let rollTimeLeft = 0;
 
     function isRollTimerMode() {
-      return mode === 'online' || mode === 'ai' || mode === 'local';
+      return mode === 'online';
     }
 
     function stopRollTimer() {
@@ -1827,6 +1830,21 @@
         item.append(info,btn);host.append(item);
       });
     }
+    let spectatorExitTimer = null;
+    function exitSpectator(showMenu = true) {
+      if (spectatorExitTimer) { clearTimeout(spectatorExitTimer); spectatorExitTimer = null; }
+      if (spectatorMode && mqttClient && mqttClient.connected && currentRoom) {
+        try { mqttClient.publish(ROOM_TOPIC_PREFIX + currentRoom, JSON.stringify({type:'spectator_leave',from:myClientId}), {qos:1}); } catch {}
+      }
+      cleanupPeer();
+      spectatorMode = false;
+      document.body.classList.remove('spectator-readonly');
+      $('spectatorBadge').classList.remove('show');
+      $('lobbyModal').classList.add('hidden');
+      $('winModal').classList.add('hidden');
+      if (showMenu) $('menuModal').classList.remove('hidden');
+    }
+
     function watchRoom(code) {
       if(typeof mqtt==='undefined')return;
       cleanupPeer(); spectatorMode=true; mode='spectator'; myRole='s';
@@ -1841,8 +1859,12 @@
         c.on('message',(t,p)=>{
           if(t!==topic)return;let d;try{d=JSON.parse(p.toString())}catch{return}
           if(d.type==='spectator_welcome'||d.type==='state'||d.type==='game_over'){
-            if(d.state){state=d.state;bestOf=d.bestOf||bestOf;playMode=d.playMode||playMode;scores=d.scores||scores;legNumber=d.legNumber||legNumber;matchWinner=d.matchWinner||null;mode='spectator';$('lobbyModal').classList.add('hidden');$('menuModal').classList.add('hidden');document.body.classList.add('spectator-readonly');$('spectatorBadge').classList.add('show');$('spectatorCount').textContent=String(d.viewers||1);$('btnRoll').disabled=true;$('btnResign').disabled=true;render();}
-            if(d.type==='game_over'&&d.winner)finalizeLegWinner(d.winner,d.reason||'normal');
+            if(d.state){state=d.state;bestOf=d.bestOf||bestOf;playMode=d.playMode||playMode;scores=d.scores||scores;legNumber=d.legNumber||legNumber;matchWinner=d.matchWinner||null;mode='spectator';$('lobbyModal').classList.add('hidden');$('menuModal').classList.add('hidden');document.body.classList.add('spectator-readonly');$('spectatorBadge').classList.add('show');$('spectatorCount').textContent=String(d.viewers||1);$('btnRoll').disabled=true;$('btnResign').disabled=true;render(); if(state.winner){if(spectatorExitTimer)clearTimeout(spectatorExitTimer);spectatorExitTimer=setTimeout(()=>exitSpectator(true),2200);}}
+            if((d.type==='game_over'||d.type==='resign')&&d.winner){
+              if(!state.winner) finalizeLegWinner(d.winner,d.reason||'normal');
+              if(spectatorExitTimer) clearTimeout(spectatorExitTimer);
+              spectatorExitTimer=setTimeout(()=>exitSpectator(true),2200);
+            }
           } else if(d.type==='spectator_count'){ $('spectatorCount').textContent=String(d.count||0); }
         });
       };connectWatch();
@@ -2214,6 +2236,7 @@
 
     // Event Bindings
     $('btnRoll').onclick = rollDice;
+    $('btnSpectatorExit').onclick = () => exitSpectator(true);
     $('barArea').onclick = onBarClick;
     $('trayWhite').onclick = () => onTrayClick('w');
     $('trayBlack').onclick = () => onTrayClick('b');
