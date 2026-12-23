@@ -1374,6 +1374,20 @@
 
       if (state.off[p] >= 15) {
         finalizeLegWinner(p, 'normal');
+        clearOnlineSession();
+        if (mode === 'online' && conn && conn.open) {
+          conn.send({
+            type: 'game_over',
+            winner: p,
+            reason: 'normal',
+            scores,
+            matchWinner,
+            legNumber,
+            bestOf,
+            playMode,
+            timeouts
+          });
+        }
         return;
       }
 
@@ -1381,10 +1395,12 @@
       if (unusedDice().length === 0 || !hasAnyLegalMove(p)) {
         stopProTimer();
         render();
+        saveOnlineSession();
         if (mode === 'online' && conn && conn.open) conn.send({ type: 'state', state, playMode, timeouts });
         scheduleEndTurn(450);
       } else {
         render();
+        saveOnlineSession();
         if (mode === 'online' && conn && conn.open) conn.send({ type: 'state', state, playMode, timeouts });
       }
     }
@@ -1610,6 +1626,39 @@
     let joinRetryTimer = null;
     let connectTimeout = null;
     let onlineConnected = false;
+    const SESSION_KEY = 'vrk_bg_online_session';
+
+    function saveOnlineSession() {
+      if (mode !== 'online' || !currentRoom || matchWinner) return;
+      try {
+        localStorage.setItem(SESSION_KEY, JSON.stringify({
+          room: currentRoom,
+          role: myRole,
+          clientId: myClientId,
+          bestOf,
+          playMode,
+          timeouts,
+          scores,
+          legNumber,
+          state,
+          savedAt: Date.now()
+        }));
+      } catch {}
+    }
+
+    function loadOnlineSession() {
+      try {
+        const raw = localStorage.getItem(SESSION_KEY);
+        if (!raw) return null;
+        const s = JSON.parse(raw);
+        if (!s || !s.room || !s.role) return null;
+        return s;
+      } catch { return null; }
+    }
+
+    function clearOnlineSession() {
+      try { localStorage.removeItem(SESSION_KEY); } catch {}
+    }
 
     function createOnlineConnProxy() {
       return {
@@ -1770,6 +1819,60 @@
           legNumber = data.legNumber || 1;
           matchWinner = data.matchWinner || null;
           enterOnlineGame(false, data.state);
+        } else if (data.type === 'game_over' && onlineConnected) {
+          clearOnlineSession();
+          if (data.scores) scores = data.scores;
+          if (data.bestOf) bestOf = data.bestOf;
+          if (data.playMode) playMode = data.playMode;
+          if (data.timeouts) timeouts = data.timeouts;
+          if (data.legNumber) legNumber = data.legNumber;
+          matchWinner = data.matchWinner || data.winner;
+          finalizeLegWinner(data.winner, data.reason || 'normal');
+        } else if (data.type === 'return_menu' && onlineConnected) {
+          clearTimers();
+          clearOnlineSession();
+          cleanupPeer();
+          resetMatchSeries(1);
+          $('winModal').classList.add('hidden');
+          $('lobbyModal').classList.add('hidden');
+          $('menuModal').classList.remove('hidden');
+        } else if (data.type === 'rejoin' && onlineConnected) {
+          if (!matchWinner) {
+            client.publish(topic, JSON.stringify({
+              type: 'rejoin_state',
+              from: myClientId,
+              state,
+              bestOf,
+              playMode,
+              timeouts,
+              scores,
+              legNumber,
+              matchWinner
+            }), { qos: 1 });
+          }
+        } else if (data.type === 'rejoin_state') {
+          clearConnectTimeout();
+          setOnlineButtonsBusy(false);
+          onlineConnected = true;
+          mode = 'online';
+          conn = createOnlineConnProxy();
+          if (data.bestOf) bestOf = data.bestOf;
+          if (data.playMode) playMode = data.playMode;
+          if (data.timeouts) timeouts = data.timeouts;
+          if (data.scores) scores = data.scores;
+          if (data.legNumber) legNumber = data.legNumber;
+          matchWinner = data.matchWinner || null;
+          state = data.state || state;
+          selected = null;
+          $('lobbyModal').classList.add('hidden');
+          $('menuModal').classList.add('hidden');
+          $('lblWhite').textContent = myRole === 'w' ? 'سفید (شما)' : 'سفید (حریف)';
+          $('lblBlack').textContent = myRole === 'b' ? 'مشکی (شما)' : 'مشکی (حریف)';
+          render();
+          saveOnlineSession();
+          if (playMode === 'pro' && state.rolled && !state.winner && state.turn === myRole) {
+            startProTimer();
+          }
         } else if (data.type === 'resign' && onlineConnected) {
           if (!state.winner) {
             if (data.scores) scores = data.scores;
@@ -1798,6 +1901,7 @@
           state = data.state;
           selected = null;
           render();
+          saveOnlineSession();
           if (playMode === 'pro' && state.rolled && !state.winner && state.turn === myRole) {
             startProTimer();
           }
@@ -1878,6 +1982,10 @@
     $('trayBlack').onclick = () => onTrayClick('b');
     $('btnPlayAgain').onclick = () => {
       if (matchWinner) {
+        if (mode === 'online' && conn && conn.open) {
+          conn.send({ type: 'return_menu' });
+        }
+        clearOnlineSession();
         cleanupPeer();
         resetMatchSeries(1);
         $('winModal').classList.add('hidden');
@@ -1887,7 +1995,7 @@
       legNumber += 1;
       resetGame(false, false);
       if (mode === 'online' && conn && conn.open) {
-        conn.send({ type: 'next_leg', bestOf, scores, legNumber });
+        conn.send({ type: 'next_leg', bestOf, playMode, scores, legNumber });
       }
     };
     if ($('btnMenu')) $('btnMenu').onclick = () => $('menuModal').classList.remove('hidden');
@@ -1939,6 +2047,36 @@
       $('menuModal').classList.add('hidden');
       $('lobbyModal').classList.remove('hidden');
       $('joinCodeInput').value = params.get('room');
+    } else {
+      const savedSession = loadOnlineSession();
+      if (savedSession) {
+        myClientId = savedSession.clientId || myClientId;
+        myRole = savedSession.role;
+        bestOf = savedSession.bestOf || 1;
+        playMode = savedSession.playMode || 'normal';
+        timeouts = savedSession.timeouts || { w: 0, b: 0 };
+        scores = savedSession.scores || { w: 0, b: 0 };
+        legNumber = savedSession.legNumber || 1;
+        state = savedSession.state || initialState();
+        mode = 'online';
+        $('menuModal').classList.add('hidden');
+        $('lobbyModal').classList.remove('hidden');
+        $('lobbyStatus').textContent = `در حال بازگشت به اتاق ${savedSession.room}...`;
+        connectMqtt(savedSession.room, myRole === 'w', 0);
+        const tryRejoin = setInterval(() => {
+          if (onlineConnected) {
+            clearInterval(tryRejoin);
+            return;
+          }
+          if (mqttClient && mqttClient.connected && currentRoom) {
+            mqttClient.publish(ROOM_TOPIC_PREFIX + currentRoom, JSON.stringify({
+              type: 'rejoin',
+              from: myClientId,
+              role: myRole
+            }), { qos: 1 });
+          }
+        }, 1500);
+      }
     }
   </script>
 </body>
