@@ -1791,8 +1791,9 @@
 
     // Online Multiplayer (MQTT over WebSockets — bypasses WebRTC/NAT/VPN issues)
     const MQTT_BROKERS = [
-      'wss://broker.emqx.io:8084/mqtt',
-      'wss://broker.hivemq.com:8884/mqtt'
+      // تمام بازیکنان و تماشاچیان یک اتاق باید روی یک Broker مشترک باشند.
+      // Brokerهای عمومی مستقل‌اند و جابه‌جایی خودکار بین آن‌ها باعث دوپاره‌شدن اتاق می‌شود.
+      'wss://broker.emqx.io:8084/mqtt'
     ];
     const ROOM_TOPIC_PREFIX = 'vrkco/backgammon/v5/';
     let mqttClient = null;
@@ -1808,6 +1809,8 @@
     const spectatorIds = new Map();
     let spectatorHeartbeat = null;
     let spectatorWatchdogTimer = null;
+    let spectatorStateSeq = 0;
+    let spectatorLastSeq = 0;
     let roomPresenceClosed = false;
     const ROOM_INDEX_TOPIC = ROOM_TOPIC_PREFIX + '_live';
     // کانال مستقل و سبک برای آخرین وضعیت زنده بازی مخصوص تماشاچیان
@@ -1832,9 +1835,11 @@
         legNumber: snapshot.legNumber || legNumber,
         matchWinner: snapshot.matchWinner === undefined ? matchWinner : snapshot.matchWinner,
         viewers: spectatorCount,
-        sentAt: Date.now()
+        sentAt: Date.now(),
+        seq: ++spectatorStateSeq
       };
-      // QoS 0 برای جلوگیری از صف‌شدن پیام‌های قدیمی حرکت‌ها؛ آخرین تصویر retained است.
+      // Snapshot retained است؛ شماره توالی اجازه نمی‌دهد وضعیت قدیمی روی وضعیت جدید بنشیند.
+      // QoS 0 از صف‌شدن حرکت‌های قدیمی جلوگیری می‌کند و heartbeat دوره‌ای افت پیام را جبران می‌کند.
       mqttClient.publish(spectatorLiveTopic(), JSON.stringify(packet), { qos: 0, retain: true });
     }
 
@@ -1996,6 +2001,7 @@
     function watchRoom(code) {
       if(typeof mqtt==='undefined')return;
       cleanupPeer(); spectatorMode=true; mode='spectator'; myRole='s';
+      spectatorLastSeq = 0;
       spectatorClientId = 'vrkv-' + Math.random().toString(36).slice(2, 12);
       removePlayerControlsForSpectator();
       document.body.classList.add('spectator-readonly');
@@ -2056,6 +2062,12 @@
             });
           });
         });
+        c.on('reconnect',()=>{
+          if(spectatorMode) $('lobbyStatus').textContent='ارتباط تماشا در حال بازیابی است...';
+        });
+        c.on('offline',()=>{
+          if(spectatorMode) $('lobbyStatus').textContent='ارتباط موقتاً قطع شد؛ تلاش برای اتصال مجدد...';
+        });
         c.on('error',()=>{
           if(!connectedToRoom){
             clearTimeout(connectGuard);
@@ -2089,7 +2101,9 @@
           }
           if((t===liveTopic && d.type==='spectator_state') || (t===topic && (d.type==='spectator_welcome'||d.type==='game_over'||d.type==='resign'))){
             if(d.type==='spectator_welcome') armSpectatorWatchdog();
+            if(t===liveTopic && Number.isFinite(Number(d.seq)) && Number(d.seq) <= spectatorLastSeq) return;
             if(d.state){
+              if(t===liveTopic && Number.isFinite(Number(d.seq))) spectatorLastSeq = Number(d.seq);
               armSpectatorWatchdog();
               $('lobbyStatus').textContent='تماشای زنده متصل است.';
               state=d.state;bestOf=d.bestOf||bestOf;playMode=d.playMode||playMode;
@@ -2226,6 +2240,7 @@
             publishRoomPresence(true);
             if (mqttClient && mqttClient.connected && currentRoom) {
               mqttClient.publish(ROOM_TOPIC_PREFIX + currentRoom, JSON.stringify({type:'room_alive',from:myClientId}), {qos:1});
+              publishSpectatorSnapshot();
             }
           }
         }, 10000);
