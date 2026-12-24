@@ -2115,11 +2115,14 @@
             (t === topic && d.type === 'spectator_welcome');
           if (isLiveState || isSnapshot) {
             if (t === liveTopic && Number.isFinite(Number(d.seq)) && Number(d.seq) <= spectatorLastSeq) return;
+            // ساعت دستگاه‌های مختلف ممکن است با هم همگام نباشد؛
+            // بنابراین sentAt را برای رد کردن پیام‌های زنده‌ی Topic اصلی مقایسه نمی‌کنیم.
+            // این مقایسه قبلاً می‌توانست حرکت مهمان را تا رسیدن Snapshot بعدی میزبان رد کند.
             const updateAt = Number(d.sentAt || 0);
-            if (updateAt && updateAt < spectatorLastUpdateAt) return;
+            if (t === liveTopic && updateAt && updateAt < spectatorLastUpdateAt) return;
             if (d.state) {
               if (t === liveTopic && Number.isFinite(Number(d.seq))) spectatorLastSeq = Number(d.seq);
-              if (updateAt) spectatorLastUpdateAt = updateAt;
+              if (t === liveTopic && updateAt) spectatorLastUpdateAt = updateAt;
               armSpectatorWatchdog();
               $('lobbyStatus').textContent='تماشای زنده متصل است.';
               state=d.state;bestOf=d.bestOf||bestOf;playMode=d.playMode||playMode;
@@ -2175,6 +2178,11 @@
         get open() { return !!(mqttClient && mqttClient.connected && currentRoom && onlineConnected); },
         send(payload) {
           if (!mqttClient || !mqttClient.connected || !currentRoom) return;
+          // وضعیت معتبر بازی را پیش از ارسال ذخیره می‌کنیم؛ به‌ویژه بعد از ریختن تاس.
+          // در نتیجه Refresh میزبان نمی‌تواند state قدیمیِ قبل از تاس را بازیابی کند.
+          if (mode === 'online' && payload && payload.type === 'state' && payload.state) {
+            saveOnlineSession();
+          }
           const msg = JSON.stringify({ ...payload, from: myClientId, viewers: spectatorCount, sentAt: Date.now() });
           mqttClient.publish(ROOM_TOPIC_PREFIX + currentRoom, msg, { qos: 1 });
 
