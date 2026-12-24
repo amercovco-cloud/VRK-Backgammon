@@ -55,7 +55,8 @@
     }
 
     .spectator-readonly .board-frame, .spectator-readonly .board-wrap { cursor: default; }
-    .spectator-readonly #btnRoll, .spectator-readonly #btnResign, .spectator-readonly #btnMenu, .spectator-readonly #btnLobby { pointer-events:none !important; opacity:.5; }\n    .spectator-readonly .point, .spectator-readonly #barArea, .spectator-readonly #trayWhite, .spectator-readonly #trayBlack { pointer-events:none !important; }
+    .spectator-readonly #btnSpectatorExit { display:inline-flex !important; }
+    .spectator-readonly .point, .spectator-readonly #barArea, .spectator-readonly #trayWhite, .spectator-readonly #trayBlack { pointer-events:none !important; }
     #spectatorBadge { display:none; align-items:center; gap:7px; padding:5px 12px; border-radius:999px; background:rgba(212,175,55,.16); border:1px solid var(--gold-dim); color:var(--gold-light); font-weight:700; font-size:12px; }
     #spectatorBadge.show { display:inline-flex; }
     /* Top Bar */
@@ -881,6 +882,7 @@
       <div class="dice-box" id="diceBox"></div>
       <button class="btn btn-danger" id="btnResign" disabled>انصراف از بازی 🏳️</button>
       <button class="btn" id="btnSound" title="قطع/وصل صدا">🔊 صدا</button>
+      <button class="btn btn-danger" id="btnSpectatorExit" style="display:none;">خروج از تماشا</button>
       <span id="modeBadge" style="font-size:12px; color:var(--text-muted);"></span>
     </div>
   </main>
@@ -1060,7 +1062,7 @@
       const tow = $('toWhite'), tob = $('toBlack');
       if (!tw || !tb || !tow || !tob) return;
 
-      const showPro = (playMode === 'pro');
+      const showPro = (mode === 'online' && playMode === 'pro');
       tow.classList.toggle('show', showPro);
       tob.classList.toggle('show', showPro);
       tow.textContent = `${timeouts.w || 0}/3`;
@@ -1166,7 +1168,7 @@
     let rollTimeLeft = 0;
 
     function isRollTimerMode() {
-      return mode === 'online' || mode === 'ai' || mode === 'local';
+      return mode === 'online';
     }
 
     function stopRollTimer() {
@@ -1707,8 +1709,10 @@
       $('pillBlack').classList.toggle('active', isBlackTurn);
       $('pillWhite').dataset.turnActive = isWhiteTurn ? '1' : '0';
       $('pillBlack').dataset.turnActive = isBlackTurn ? '1' : '0';
-      $('btnRoll').disabled = !canControlCurrentTurn() || state.rolled;
-      $('btnResign').disabled = !!state.winner;
+      const rollButton = $('btnRoll');
+      const resignButton = $('btnResign');
+      if (rollButton) rollButton.disabled = !canControlCurrentTurn() || state.rolled;
+      if (resignButton) resignButton.disabled = !!state.winner;
 
       const baseMode = mode === 'ai' ? 'حالت: تک‌نفره (AI)' : mode === 'local' ? 'حالت: دونفره محلی' : `حالت: آنلاین (${myRole === 'w' ? 'سفید' : 'مشکی'})`;
       const playModeText = playMode === 'pro' ? ' | حرفه‌ای (تایمر)' : ' | عادی';
@@ -1768,6 +1772,7 @@
       'wss://broker.hivemq.com:8884/mqtt'
     ];
     const ROOM_TOPIC_PREFIX = 'vrkco/backgammon/v5/';
+    const spectatorTopicFor = code => ROOM_TOPIC_PREFIX + code + '/spectators';
     let mqttClient = null;
     let currentRoom = null;
     let myClientId = 'vrk-' + Math.random().toString(36).slice(2, 10);
@@ -1803,14 +1808,18 @@
           try {
             const d=JSON.parse(payload.toString()); if(!d.room)return;
             const rooms=window.__vrkLiveRooms||(window.__vrkLiveRooms={});
-            if(d.active===false) delete rooms[d.room]; else rooms[d.room]=d;
+            const fresh = d.updated && (Date.now()-Number(d.updated)) < 45000;
+            if(d.active===false || !fresh) delete rooms[d.room]; else rooms[d.room]=d;
             renderLiveRooms();
           } catch {}
         });
       }; connect();
     }
     function renderLiveRooms() {
-      const host=$('liveRoomsList'), rooms=Object.values(window.__vrkLiveRooms||{});
+      const registry=window.__vrkLiveRooms||(window.__vrkLiveRooms={});
+      const now=Date.now();
+      Object.keys(registry).forEach(code=>{if(!registry[code].updated || now-Number(registry[code].updated)>45000) delete registry[code];});
+      const host=$('liveRoomsList'), rooms=Object.values(registry);
       $('liveRoomCount').textContent='('+rooms.length+')';
       if(!rooms.length){host.innerHTML='<div style="color:var(--text-muted);">در حال حاضر اتاق فعالی برای تماشا وجود ندارد.</div>';return;}
       host.innerHTML='';
@@ -1823,23 +1832,74 @@
         item.append(info,btn);host.append(item);
       });
     }
+    let spectatorExitTimer = null;
+    // Spectator controls are removed from the DOM (not hidden) and restored on exit.
+    let spectatorControlsDetached = false;
+    function setSpectatorControls(active) {
+      const controls = document.querySelector('.controls');
+      const rollWrap = $('rollBtnWrap');
+      const resignButton = $('btnResign');
+      const diceBox = $('diceBox');
+      const soundButton = $('btnSound');
+      const exitButton = $('btnSpectatorExit');
+      if (!controls || !rollWrap || !resignButton || !diceBox || !soundButton || !exitButton) return;
+      if (active) {
+        rollWrap.remove();
+        resignButton.remove();
+        exitButton.style.display = 'inline-flex';
+        spectatorControlsDetached = true;
+      } else {
+        if (spectatorControlsDetached) {
+          controls.insertBefore(rollWrap, diceBox);
+          controls.insertBefore(resignButton, soundButton);
+        }
+        exitButton.style.display = 'none';
+        spectatorControlsDetached = false;
+      }
+    }
+
+    function exitSpectator(showMenu = true) {
+      if (spectatorExitTimer) { clearTimeout(spectatorExitTimer); spectatorExitTimer = null; }
+      if (spectatorMode && mqttClient && mqttClient.connected && currentRoom) {
+        try { mqttClient.publish(spectatorTopicFor(currentRoom), JSON.stringify({type:'spectator_leave',from:myClientId}), {qos:1}); } catch {}
+      }
+      cleanupPeer();
+      spectatorMode = false;
+      setSpectatorControls(false);
+      document.body.classList.remove('spectator-readonly');
+      $('spectatorBadge').classList.remove('show');
+      $('lobbyModal').classList.add('hidden');
+      $('winModal').classList.add('hidden');
+      if (showMenu) $('menuModal').classList.remove('hidden');
+    }
+
     function watchRoom(code) {
       if(typeof mqtt==='undefined')return;
       cleanupPeer(); spectatorMode=true; mode='spectator'; myRole='s';
+      setSpectatorControls(true);
       $('menuModal').classList.add('hidden'); $('lobbyModal').classList.remove('hidden');
       $('lobbyStatus').textContent='در حال اتصال برای تماشای '+code+'...';
       const connectWatch=(idx=0)=>{
-        if(idx>=MQTT_BROKERS.length){$('lobbyStatus').textContent='اتصال به سرور تماشا برقرار نشد.';return;}
+        if(idx>=MQTT_BROKERS.length){$('lobbyStatus').textContent='اتصال به سرور تماشا برقرار نشد.';setSpectatorControls(false);spectatorMode=false;mode='ai';return;}
         const c=mqtt.connect(MQTT_BROKERS[idx],{clientId:myClientId+'-watch',clean:true,connectTimeout:8000,reconnectPeriod:2500});
-        mqttClient=c;currentRoom=code;const topic=ROOM_TOPIC_PREFIX+code;
+        mqttClient=c;currentRoom=code;const topic=spectatorTopicFor(code);
         c.on('connect',()=>c.subscribe(topic,{qos:1},err=>{if(err){c.end(true);connectWatch(idx+1);return;}c.publish(topic,JSON.stringify({type:'spectator_join',from:myClientId}),{qos:1});}));
         c.on('error',()=>{if(idx+1<MQTT_BROKERS.length){try{c.end(true)}catch{}connectWatch(idx+1)}});
         c.on('message',(t,p)=>{
           if(t!==topic)return;let d;try{d=JSON.parse(p.toString())}catch{return}
-          if(d.type==='spectator_welcome'||d.type==='state'||d.type==='game_over'){
-            if(d.state){state=d.state;bestOf=d.bestOf||bestOf;playMode=d.playMode||playMode;scores=d.scores||scores;legNumber=d.legNumber||legNumber;matchWinner=d.matchWinner||null;mode='spectator';$('lobbyModal').classList.add('hidden');$('menuModal').classList.add('hidden');document.body.classList.add('spectator-readonly');$('spectatorBadge').classList.add('show');$('spectatorCount').textContent=String(d.viewers||1);$('btnRoll').disabled=true;$('btnResign').disabled=true;render();}
-            if(d.type==='game_over'&&d.winner)finalizeLegWinner(d.winner,d.reason||'normal');
-          } else if(d.type==='spectator_count'){ $('spectatorCount').textContent=String(d.count||0); }
+          if(d.type==='spectator_welcome'||d.type==='spectator_update'){
+            if(d.state){
+              state=d.state;bestOf=d.bestOf||bestOf;playMode=d.playMode||playMode;scores=d.scores||scores;legNumber=d.legNumber||legNumber;matchWinner=d.matchWinner||null;mode='spectator';
+              $('lobbyModal').classList.add('hidden');$('menuModal').classList.add('hidden');document.body.classList.add('spectator-readonly');$('spectatorBadge').classList.add('show');$('spectatorCount').textContent=String(d.viewers||1);
+              render();
+              if(state.winner || d.type==='spectator_game_over'){
+                if(spectatorExitTimer)clearTimeout(spectatorExitTimer);
+                spectatorExitTimer=setTimeout(()=>exitSpectator(true),2200);
+              }
+            }
+          } else if(d.type==='spectator_count'){
+            $('spectatorCount').textContent=String(d.count||0);
+          }
         });
       };connectWatch();
     }
@@ -1885,6 +1945,16 @@
           if (!mqttClient || !mqttClient.connected || !currentRoom) return;
           const msg = JSON.stringify({ ...payload, from: myClientId, viewers: spectatorCount });
           mqttClient.publish(ROOM_TOPIC_PREFIX + currentRoom, msg, { qos: 1 });
+          // Mirror read-only snapshots to spectators on a separate topic. Spectator traffic
+          // can therefore never enter the players' turn/state message stream.
+          if (payload && ['state', 'game_over', 'resign', 'next_leg'].includes(payload.type)) {
+            mqttClient.publish(spectatorTopicFor(currentRoom), JSON.stringify({
+              type: 'spectator_update', from: myClientId, state,
+              bestOf, playMode, timeouts, scores, legNumber, matchWinner,
+              viewers: spectatorCount, winner: payload.winner || state.winner || null,
+              reason: payload.reason || state.winReason || null
+            }), { qos: 1 });
+          }
         },
         close() {
           cleanupPeer();
@@ -1912,6 +1982,9 @@
     function cleanupPeer() {
       clearConnectTimeout();
       setOnlineButtonsBusy(false);
+      // Remove the retained room entry before the host disconnects.
+      if (roomHeartbeat) { clearInterval(roomHeartbeat); roomHeartbeat = null; }
+      if (onlineConnected && myRole === 'w') publishRoomPresence(false);
       onlineConnected = false;
       currentRoom = null;
       conn = null;
@@ -1926,6 +1999,11 @@
       setOnlineButtonsBusy(false);
       onlineConnected = true;
       mode = 'online';
+      if (isHost) {
+        publishRoomPresence(true);
+        if (roomHeartbeat) clearInterval(roomHeartbeat);
+        roomHeartbeat = setInterval(() => publishRoomPresence(true), 12000);
+      }
       conn = createOnlineConnProxy();
       $('lblWhite').textContent = isHost ? 'سفید (شما)' : 'سفید (حریف)';
       $('lblBlack').textContent = isHost ? 'مشکی (حریف)' : 'مشکی (شما)';
@@ -1952,6 +2030,7 @@
       }
       const brokerUrl = MQTT_BROKERS[brokerIdx];
       let switched = false;
+      let connectionReady = false;
       const client = mqtt.connect(brokerUrl, {
         clientId: myClientId + '-' + Math.floor(Math.random() * 10000),
         clean: true,
@@ -1961,6 +2040,7 @@
       mqttClient = client;
       currentRoom = code;
       const topic = ROOM_TOPIC_PREFIX + code;
+      const spectatorTopic = spectatorTopicFor(code);
 
       const tryFallback = (reason) => {
         if (switched || onlineConnected) return;
@@ -1976,12 +2056,24 @@
         }
       };
 
+      // MQTT.js may keep retrying without producing a useful error event on some
+      // networks. Ensure room creation cannot remain stuck indefinitely.
+      if (connectTimeout) clearTimeout(connectTimeout);
+      connectTimeout = setTimeout(() => {
+        if (!connectionReady && !client.connected) {
+          tryFallback('اتصال به سرور برقرار نشد. لطفاً دوباره تلاش کنید.');
+        }
+      }, 12000);
+
       client.on('connect', () => {
-        client.subscribe(topic, { qos: 1 }, (err) => {
+        if (connectionReady) return;
+        client.subscribe([ { topic, qos: 1 }, { topic: spectatorTopic, qos: 1 } ], (err) => {
           if (err) {
             tryFallback('خطا در عضویت در اتاق.');
             return;
           }
+          connectionReady = true;
+          clearConnectTimeout();
           if (isHost) {
             setOnlineButtonsBusy(false);
             $('hostInfo').style.display = 'flex';
@@ -2007,19 +2099,25 @@
       });
 
       client.on('message', (t, payload) => {
-        if (t !== topic) return;
         let data = null;
         try { data = JSON.parse(payload.toString()); } catch { return; }
         if (!data || data.from === myClientId) return;
 
-        if (isHost && data.type === 'spectator_join' && onlineConnected) {
-          spectatorIds.set(data.from,Date.now()); updateSpectatorCount(); publishRoomPresence(true);
-          client.publish(topic,JSON.stringify({type:'spectator_welcome',from:myClientId,state,bestOf,playMode,timeouts,scores,legNumber,matchWinner,viewers:spectatorCount}),{qos:1});
-          client.publish(topic,JSON.stringify({type:'spectator_count',from:myClientId,count:spectatorCount}),{qos:1});
-        } else if (isHost && data.type === 'spectator_leave') {
-          spectatorIds.delete(data.from); updateSpectatorCount(); publishRoomPresence(true);
-          client.publish(topic,JSON.stringify({type:'spectator_count',from:myClientId,count:spectatorCount}),{qos:1});
-        } else if (isHost && data.type === 'join') {
+        // Spectator coordination is isolated from the live player/game topic.
+        if (t === spectatorTopic) {
+          if (isHost && data.type === 'spectator_join' && onlineConnected) {
+            spectatorIds.set(data.from,Date.now()); updateSpectatorCount(); publishRoomPresence(true);
+            client.publish(spectatorTopic,JSON.stringify({type:'spectator_welcome',from:myClientId,state,bestOf,playMode,timeouts,scores,legNumber,matchWinner,viewers:spectatorCount}),{qos:1});
+            client.publish(spectatorTopic,JSON.stringify({type:'spectator_count',from:myClientId,count:spectatorCount}),{qos:1});
+          } else if (isHost && data.type === 'spectator_leave') {
+            spectatorIds.delete(data.from); updateSpectatorCount(); publishRoomPresence(true);
+            client.publish(spectatorTopic,JSON.stringify({type:'spectator_count',from:myClientId,count:spectatorCount}),{qos:1});
+          }
+          return;
+        }
+        if (t !== topic) return;
+
+        if (isHost && data.type === 'join') {
           bestOf = getSelectedBestOf();
           playMode = getSelectedPlayMode();
           resetMatchSeries(bestOf);
@@ -2134,7 +2232,10 @@
       });
 
       client.on('error', () => {
-        tryFallback('خطا در اتصال به سرور آنلاین.');
+        if (!connectionReady) tryFallback('خطا در اتصال به سرور آنلاین.');
+      });
+      client.on('close', () => {
+        if (!connectionReady) tryFallback('ارتباط با سرور برقرار نشد. سرور پشتیبان در حال بررسی است.');
       });
     }
 
@@ -2202,6 +2303,7 @@
 
     // Event Bindings
     $('btnRoll').onclick = rollDice;
+    $('btnSpectatorExit').onclick = () => exitSpectator(true);
     $('barArea').onclick = onBarClick;
     $('trayWhite').onclick = () => onTrayClick('w');
     $('trayBlack').onclick = () => onTrayClick('b');
@@ -2267,6 +2369,8 @@
     // Init
     state = initialState();
     render();
+    // Keep the public live-room list subscribed while the main menu is open.
+    startRoomBrowser();
     const params = new URLSearchParams(location.search);
     if (params.get('room')) {
       $('menuModal').classList.add('hidden');
