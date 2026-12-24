@@ -1801,6 +1801,33 @@
     let spectatorWatchdogTimer = null;
     let roomPresenceClosed = false;
     const ROOM_INDEX_TOPIC = ROOM_TOPIC_PREFIX + '_live';
+    // کانال مستقل و سبک برای آخرین وضعیت زنده بازی مخصوص تماشاچیان
+    function spectatorLiveTopic(room = currentRoom) {
+      return ROOM_TOPIC_PREFIX + room + '/watch';
+    }
+
+    // فقط میزبان وضعیت نهایی بازی را منتشر می‌کند؛ retained باعث می‌شود
+    // تماشاچی تازه‌وارد فوراً آخرین وضعیت را بگیرد، نه اینکه منتظر حرکت بعدی بماند.
+    function publishSpectatorSnapshot(snapshot = {}) {
+      if (!mqttClient || !mqttClient.connected || !currentRoom || myRole !== 'w' || roomPresenceClosed) return;
+      const liveState = snapshot.state || state;
+      if (!liveState) return;
+      const packet = {
+        type: 'spectator_state',
+        from: myClientId,
+        state: liveState,
+        bestOf: snapshot.bestOf || bestOf,
+        playMode: snapshot.playMode || playMode,
+        timeouts: snapshot.timeouts || timeouts,
+        scores: snapshot.scores || scores,
+        legNumber: snapshot.legNumber || legNumber,
+        matchWinner: snapshot.matchWinner === undefined ? matchWinner : snapshot.matchWinner,
+        viewers: spectatorCount,
+        sentAt: Date.now()
+      };
+      // QoS 0 برای جلوگیری از صف‌شدن پیام‌های قدیمی حرکت‌ها؛ آخرین تصویر retained است.
+      mqttClient.publish(spectatorLiveTopic(), JSON.stringify(packet), { qos: 0, retain: true });
+    }
 
     // انتشار وضعیت اتاق؛ پیام غیرفعال نیز به‌صورت retained ثبت می‌شود تا اتاق از فهرست همه کاربران حذف شود.
     function publishRoomPresence(active = true) {
@@ -1853,6 +1880,8 @@
       if (roomHeartbeat) { clearInterval(roomHeartbeat); roomHeartbeat = null; }
       publishRoomPresence(false);
       if (mqttClient && mqttClient.connected) {
+        // پاک‌کردن آخرین وضعیت ذخیره‌شده تماشاچی
+        mqttClient.publish(spectatorLiveTopic(), '', { qos: 0, retain: true });
         mqttClient.publish(ROOM_TOPIC_PREFIX + currentRoom, JSON.stringify({
           type:'room_closed', from:myClientId
         }), {qos:1});
@@ -1974,7 +2003,9 @@
           reconnectPeriod:2500,
           protocolVersion:4
         });
-        mqttClient=c;currentRoom=code;const topic=ROOM_TOPIC_PREFIX+code;
+        mqttClient=c;currentRoom=code;
+        const topic=ROOM_TOPIC_PREFIX+code;
+        const liveTopic=spectatorLiveTopic(code);
         let connectedToRoom = false;
         let connectGuard = setTimeout(()=>{
           if(!connectedToRoom){
@@ -1984,7 +2015,7 @@
           }
         },15000);
         c.on('connect',()=>{
-          c.subscribe(topic,{qos:1},err=>{
+          c.subscribe([{topic,qos:1},{topic:liveTopic,qos:0}],err=>{
             if(err){
               clearTimeout(connectGuard);
               try{c.end(true)}catch{}
@@ -2015,7 +2046,10 @@
           }
         });
         c.on('message',(t,p)=>{
-          if(t!==topic)return;let d;try{d=JSON.parse(p.toString())}catch{return}
+          if(t!==topic && t!==liveTopic)return;
+          // پیام retained خالی یعنی میزبان snapshot قدیمی را پاک کرده است.
+          if(t===liveTopic && (!p || p.length===0)) return;
+          let d;try{d=JSON.parse(p.toString())}catch{return}
           if(!d || d.from===spectatorClientId)return;
           // هر پیام معتبر از اتاق نشانه زنده‌بودن بازی است؛ تماشاچی با تغییر نوبت خارج نمی‌شود.
           if(d.type!=='spectator_count' && d.type!=='spectator_leave' && d.type!=='spectator_join' && d.type!=='spectator_ping') armSpectatorWatchdog();
@@ -2031,7 +2065,7 @@
             updateSpectatorCount(d.count);
             return;
           }
-          if(d.type==='spectator_welcome'||d.type==='spectator_state'||d.type==='game_over'||d.type==='resign'){
+          if((t===liveTopic && d.type==='spectator_state') || (t===topic && (d.type==='spectator_welcome'||d.type==='game_over'||d.type==='resign'))){
             if(d.type==='spectator_welcome') armSpectatorWatchdog();
             if(d.state){
               armSpectatorWatchdog();
@@ -2095,19 +2129,7 @@
           // فقط میزبان جریان نهایی وضعیت را برای تماشاچی منتشر می‌کند.
           // وضعیت مهمان ابتدا به میزبان می‌رسد و سپس از مسیر واحد بازپخش می‌شود.
           if (myRole === 'w' && payload && payload.type === 'state') {
-            mqttClient.publish(ROOM_TOPIC_PREFIX + currentRoom, JSON.stringify({
-              type: 'spectator_state',
-              from: myClientId,
-              state: payload.state || state,
-              bestOf: payload.bestOf || bestOf,
-              playMode: payload.playMode || playMode,
-              timeouts: payload.timeouts || timeouts,
-              scores: payload.scores || scores,
-              legNumber: payload.legNumber || legNumber,
-              matchWinner: payload.matchWinner || matchWinner,
-              viewers: spectatorCount,
-              sentAt: Date.now()
-            }), { qos: 1 });
+            publishSpectatorSnapshot(payload);
           }
         },
         close() {
@@ -2174,6 +2196,7 @@
         // پیام حضور میزبان برای تماشاچی‌ها؛ با قطع ناگهانی میزبان، مهلت تماشاچی تمام می‌شود.
         if (mqttClient && mqttClient.connected && currentRoom) {
           mqttClient.publish(ROOM_TOPIC_PREFIX + currentRoom, JSON.stringify({type:'room_alive',from:myClientId}), {qos:1});
+          publishSpectatorSnapshot({ state: initialBoardState || state });
         }
         roomHeartbeat = setInterval(() => {
           removeExpiredSpectators();
@@ -2278,6 +2301,7 @@
             type:'spectator_welcome',from:myClientId,state,bestOf,playMode,
             timeouts,scores,legNumber,matchWinner,viewers:spectatorCount,sentAt:Date.now()
           }),{qos:1});
+          publishSpectatorSnapshot();
         } else if (isHost && data.type === 'spectator_ping') {
           spectatorIds.set(data.from,Date.now());
         } else if (isHost && data.type === 'spectator_leave') {
@@ -2396,13 +2420,15 @@
           // پیام حرکت بازیکن مهمان را میزبان با نوع مستقل برای همه تماشاچیان بازپخش می‌کند.
           // پیام اصلی همچنان برای همگام‌سازی خود دو بازیکن حفظ می‌شود.
           if (isHost && client.connected) {
-            client.publish(topic, JSON.stringify({
-              type:'spectator_state', from:myClientId, state:data.state,
-              bestOf:data.bestOf || bestOf, playMode:data.playMode || playMode,
-              timeouts:data.timeouts || timeouts, scores:data.scores || scores,
-              legNumber:data.legNumber || legNumber, matchWinner:data.matchWinner || null,
-              viewers:spectatorCount, sentAt:Date.now()
-            }), {qos:1});
+            publishSpectatorSnapshot({
+              state:data.state,
+              bestOf:data.bestOf || bestOf,
+              playMode:data.playMode || playMode,
+              timeouts:data.timeouts || timeouts,
+              scores:data.scores || scores,
+              legNumber:data.legNumber || legNumber,
+              matchWinner:data.matchWinner || null
+            });
           }
           if (playMode === 'pro' && state.rolled && !state.winner && state.turn === myRole) {
             startProTimer();
