@@ -1811,7 +1811,11 @@
     let spectatorWatchdogTimer = null;
     let spectatorStateSeq = 0;
     let spectatorLastSeq = 0;
+    let spectatorLastUpdateAt = 0;
     let roomPresenceClosed = false;
+    let rejoinRetryTimer = null;
+    let pendingSessionRestore = false;
+    let restoredSessionState = null;
     const ROOM_INDEX_TOPIC = ROOM_TOPIC_PREFIX + '_live';
     // کانال مستقل و سبک برای آخرین وضعیت زنده بازی مخصوص تماشاچیان
     function spectatorLiveTopic(room = currentRoom) {
@@ -1970,12 +1974,16 @@
       $('btnSpectatorExit').style.display = 'none';
     }
 
-    // اگر میزبان ناگهان قطع شود و پیام خروج به تماشاچی نرسد، تماشاچی معطل نمی‌ماند.
+    // قطع موقت پیام‌ها به معنی پایان بازی نیست؛ تماشاچی را خودکار بیرون نمی‌اندازیم.
+    // فقط پیام صریح room_closed یا انتخاب دکمه خروج، تماشا را خاتمه می‌دهد.
     function armSpectatorWatchdog() {
       if (spectatorWatchdogTimer) clearTimeout(spectatorWatchdogTimer);
       spectatorWatchdogTimer = setTimeout(() => {
         spectatorWatchdogTimer = null;
-        if (spectatorMode) exitSpectator(true);
+        if (spectatorMode) {
+          const status = $('lobbyStatus');
+          if (status) status.textContent = 'ارتباط میزبان موقتاً قطع شده؛ در انتظار بازگشت جریان بازی...';
+        }
       }, 120000);
     }
 
@@ -2002,6 +2010,7 @@
       if(typeof mqtt==='undefined')return;
       cleanupPeer(); spectatorMode=true; mode='spectator'; myRole='s';
       spectatorLastSeq = 0;
+      spectatorLastUpdateAt = 0;
       spectatorClientId = 'vrkv-' + Math.random().toString(36).slice(2, 12);
       removePlayerControlsForSpectator();
       document.body.classList.add('spectator-readonly');
@@ -2099,20 +2108,27 @@
             updateSpectatorCount(d.count);
             return;
           }
-          if((t===liveTopic && d.type==='spectator_state') || (t===topic && (d.type==='spectator_welcome'||d.type==='game_over'||d.type==='resign'))){
-            if(d.type==='spectator_welcome') armSpectatorWatchdog();
-            if(t===liveTopic && Number.isFinite(Number(d.seq)) && Number(d.seq) <= spectatorLastSeq) return;
-            if(d.state){
-              if(t===liveTopic && Number.isFinite(Number(d.seq))) spectatorLastSeq = Number(d.seq);
+          // تماشاچی همان پیام state را از همان Topic اصلی بازیکنان دریافت می‌کند.
+          // کانال /watch فقط برای Snapshot اولیه/بازیابی باقی می‌ماند.
+          const isLiveState = t === topic && d.type === 'state';
+          const isSnapshot = (t === liveTopic && d.type === 'spectator_state') ||
+            (t === topic && d.type === 'spectator_welcome');
+          if (isLiveState || isSnapshot) {
+            if (t === liveTopic && Number.isFinite(Number(d.seq)) && Number(d.seq) <= spectatorLastSeq) return;
+            const updateAt = Number(d.sentAt || 0);
+            if (updateAt && updateAt < spectatorLastUpdateAt) return;
+            if (d.state) {
+              if (t === liveTopic && Number.isFinite(Number(d.seq))) spectatorLastSeq = Number(d.seq);
+              if (updateAt) spectatorLastUpdateAt = updateAt;
               armSpectatorWatchdog();
               $('lobbyStatus').textContent='تماشای زنده متصل است.';
               state=d.state;bestOf=d.bestOf||bestOf;playMode=d.playMode||playMode;
-              scores=d.scores||scores;legNumber=d.legNumber||legNumber;
+              timeouts=d.timeouts||timeouts;scores=d.scores||scores;legNumber=d.legNumber||legNumber;
               matchWinner=d.matchWinner||null;mode='spectator';
               $('lobbyModal').classList.add('hidden');$('menuModal').classList.add('hidden');
               document.body.classList.add('spectator-readonly');
               $('spectatorBadge').classList.add('show');
-              updateSpectatorCount(d.viewers === undefined ? 1 : d.viewers);
+              updateSpectatorCount(d.viewers === undefined ? spectatorCount : d.viewers);
               render();
             }
           }
@@ -2159,7 +2175,7 @@
         get open() { return !!(mqttClient && mqttClient.connected && currentRoom && onlineConnected); },
         send(payload) {
           if (!mqttClient || !mqttClient.connected || !currentRoom) return;
-          const msg = JSON.stringify({ ...payload, from: myClientId, viewers: spectatorCount });
+          const msg = JSON.stringify({ ...payload, from: myClientId, viewers: spectatorCount, sentAt: Date.now() });
           mqttClient.publish(ROOM_TOPIC_PREFIX + currentRoom, msg, { qos: 1 });
 
           // فقط میزبان جریان نهایی وضعیت را برای تماشاچی منتشر می‌کند.
@@ -2177,6 +2193,7 @@
     function clearConnectTimeout() {
       if (connectTimeout) { clearTimeout(connectTimeout); connectTimeout = null; }
       if (joinRetryTimer) { clearInterval(joinRetryTimer); joinRetryTimer = null; }
+      if (rejoinRetryTimer) { clearInterval(rejoinRetryTimer); rejoinRetryTimer = null; }
     }
 
     function setOnlineButtonsBusy(busy) {
@@ -2218,7 +2235,7 @@
       }
     }
 
-    function enterOnlineGame(isHost, initialBoardState) {
+    function enterOnlineGame(isHost, initialBoardState, preserveState = false) {
       clearConnectTimeout();
       setOnlineButtonsBusy(false);
       onlineConnected = true;
@@ -2231,8 +2248,15 @@
         if (roomHeartbeat) clearInterval(roomHeartbeat);
         // پیام حضور میزبان برای تماشاچی‌ها؛ با قطع ناگهانی میزبان، مهلت تماشاچی تمام می‌شود.
         if (mqttClient && mqttClient.connected && currentRoom) {
-          mqttClient.publish(ROOM_TOPIC_PREFIX + currentRoom, JSON.stringify({type:'room_alive',from:myClientId}), {qos:1});
+          mqttClient.publish(ROOM_TOPIC_PREFIX + currentRoom, JSON.stringify({type:'room_alive',from:myClientId,sentAt:Date.now()}), {qos:1});
           publishSpectatorSnapshot({ state: initialBoardState || state });
+          if (preserveState) {
+            // پس از Refresh میزبان، بازیکن مقابل نیز Snapshot معتبر بازی را دریافت می‌کند.
+            mqttClient.publish(ROOM_TOPIC_PREFIX + currentRoom, JSON.stringify({
+              type:'rejoin_state', from:myClientId, state:initialBoardState || state,
+              bestOf, playMode, timeouts, scores, legNumber, matchWinner, sentAt:Date.now()
+            }), {qos:1});
+          }
         }
         roomHeartbeat = setInterval(() => {
           removeExpiredSpectators();
@@ -2252,13 +2276,14 @@
       setTimeout(() => {
         $('lobbyModal').classList.add('hidden');
         $('menuModal').classList.add('hidden');
-        if (isHost) {
+        if (isHost && !preserveState) {
           resetGame(true, true);
         } else {
           clearTimers();
-          state = initialBoardState || initialState();
+          state = initialBoardState || state || initialState();
           selected = null;
           render();
+          saveOnlineSession();
         }
       }, 450);
     }
@@ -2305,22 +2330,50 @@
             setOnlineButtonsBusy(false);
             $('hostInfo').style.display = 'flex';
             $('roomCodeDisplay').textContent = code;
-            $('lobbyStatus').textContent = 'اتاق ساخته شد. منتظر پیوستن بازیکن دوم...';
+            if (pendingSessionRestore) {
+              // میزبانِ Refresh کرده با وضعیت ذخیره‌شده برمی‌گردد؛ بازی از نو ساخته نمی‌شود.
+              pendingSessionRestore = false;
+              enterOnlineGame(true, restoredSessionState || state, true);
+              restoredSessionState = null;
+            } else if (onlineConnected) {
+              // اتصال مجدد MQTT میزبان؛ وضعیت فعلی دوباره به بازیکن و تماشاچی اعلام می‌شود.
+              publishRoomPresence(true);
+              mqttClient.publish(topic, JSON.stringify({type:'room_alive',from:myClientId,sentAt:Date.now()}), {qos:1});
+              mqttClient.publish(topic, JSON.stringify({
+                type:'rejoin_state', from:myClientId, state, bestOf, playMode,
+                timeouts, scores, legNumber, matchWinner, sentAt:Date.now()
+              }), {qos:1});
+              publishSpectatorSnapshot();
+            } else {
+              $('lobbyStatus').textContent = 'اتاق ساخته شد. منتظر پیوستن بازیکن دوم...';
+            }
           } else {
-            const sendJoin = () => {
-              if (!client.connected || onlineConnected) return;
-              client.publish(topic, JSON.stringify({ type: 'join', from: myClientId }), { qos: 1 });
+            const shouldRejoin = pendingSessionRestore || onlineConnected;
+            const sendRequest = () => {
+              if (!client.connected) return;
+              if (shouldRejoin || onlineConnected) {
+                client.publish(topic, JSON.stringify({ type: 'rejoin', from: myClientId, role: myRole }), { qos: 1 });
+              } else {
+                client.publish(topic, JSON.stringify({ type: 'join', from: myClientId }), { qos: 1 });
+              }
             };
-            sendJoin();
-            if (joinRetryTimer) clearInterval(joinRetryTimer);
-            joinRetryTimer = setInterval(sendJoin, 2000);
+            sendRequest();
+            if (shouldRejoin || onlineConnected) {
+              if (rejoinRetryTimer) clearInterval(rejoinRetryTimer);
+              rejoinRetryTimer = setInterval(() => {
+                if (!onlineConnected) sendRequest();
+              }, 2000);
+            } else {
+              if (joinRetryTimer) clearInterval(joinRetryTimer);
+              joinRetryTimer = setInterval(() => { if (!onlineConnected) sendRequest(); }, 2000);
+            }
             if (connectTimeout) clearTimeout(connectTimeout);
             connectTimeout = setTimeout(() => {
               if (!onlineConnected) {
-                cleanupPeer();
-                $('lobbyStatus').textContent = 'اتاق پیدا نشد یا میزبان هنوز روی صفحه اتاق انتظار نیست.';
+                $('lobbyStatus').textContent = 'اتاق پیدا نشد یا میزبان هنوز متصل نیست. برای بازگشت، اتصال را دوباره بررسی کنید.';
+                setOnlineButtonsBusy(false);
               }
-            }, 15000);
+            }, 20000);
           }
         });
       });
@@ -2347,22 +2400,23 @@
         } else if (!isHost && data.type === 'spectator_count' && onlineConnected) {
           updateSpectatorCount(data.count);
         } else if (isHost && data.type === 'join') {
-          bestOf = getSelectedBestOf();
-          playMode = getSelectedPlayMode();
-          resetMatchSeries(bestOf);
-          const freshState = initialState();
-          client.publish(topic, JSON.stringify({
-            type: 'welcome',
-            from: myClientId,
-            state: freshState,
-            bestOf,
-            playMode,
-            timeouts,
-            scores,
-            legNumber,
-            matchWinner
-          }), { qos: 1 });
-          if (!onlineConnected) enterOnlineGame(true, freshState);
+          if (onlineConnected) {
+            // درخواست join تکراری یا ورود مجدد هرگز نباید مسابقه فعال را reset کند.
+            client.publish(topic, JSON.stringify({
+              type:'rejoin_state', from:myClientId, state, bestOf, playMode,
+              timeouts, scores, legNumber, matchWinner, sentAt:Date.now()
+            }), {qos:1});
+          } else {
+            bestOf = getSelectedBestOf();
+            playMode = getSelectedPlayMode();
+            resetMatchSeries(bestOf);
+            const freshState = initialState();
+            client.publish(topic, JSON.stringify({
+              type: 'welcome', from: myClientId, state: freshState, bestOf, playMode,
+              timeouts, scores, legNumber, matchWinner, sentAt:Date.now()
+            }), { qos: 1 });
+            enterOnlineGame(true, freshState);
+          }
         } else if (!isHost && data.type === 'welcome' && !onlineConnected) {
           bestOf = data.bestOf === 3 ? 3 : 1;
           playMode = data.playMode === 'pro' ? 'pro' : 'normal';
@@ -2399,11 +2453,14 @@
               timeouts,
               scores,
               legNumber,
-              matchWinner
+              matchWinner,
+              sentAt: Date.now()
             }), { qos: 1 });
           }
-        } else if (data.type === 'rejoin_state') {
+        } else if (!isHost && data.type === 'rejoin_state') {
           clearConnectTimeout();
+          pendingSessionRestore = false;
+          restoredSessionState = null;
           setOnlineButtonsBusy(false);
           onlineConnected = true;
           mode = 'online';
@@ -2473,6 +2530,12 @@
         }
       });
 
+      client.on('reconnect', () => {
+        $('lobbyStatus').textContent = 'ارتباط بازی در حال بازیابی است...';
+      });
+      client.on('offline', () => {
+        if (mode === 'online') $('lobbyStatus').textContent = 'ارتباط موقتاً قطع شد؛ تلاش برای اتصال مجدد...';
+      });
       client.on('error', () => {
         tryFallback('خطا در اتصال به سرور آنلاین.');
       });
@@ -2628,41 +2691,32 @@
     // Keep the public live-room list subscribed while the main menu is open.
     startRoomBrowser();
     const params = new URLSearchParams(location.search);
-    if (params.get('room')) {
+    const requestedRoom = normalizeRoomCode(params.get('room') || '');
+    const savedSession = loadOnlineSession();
+    // اگر کاربر از لینک دعوت وارد شده و بعد Refresh کند، نشست ذخیره‌شده اولویت دارد.
+    if (savedSession && (!requestedRoom || normalizeRoomCode(savedSession.room) === requestedRoom)) {
+      myClientId = savedSession.clientId || myClientId;
+      myRole = savedSession.role;
+      bestOf = savedSession.bestOf || 1;
+      playMode = savedSession.playMode || 'normal';
+      timeouts = savedSession.timeouts || { w: 0, b: 0 };
+      scores = savedSession.scores || { w: 0, b: 0 };
+      legNumber = savedSession.legNumber || 1;
+      matchWinner = savedSession.matchWinner || null;
+      state = savedSession.state || initialState();
+      restoredSessionState = state;
+      pendingSessionRestore = true;
+      mode = 'online';
       $('menuModal').classList.add('hidden');
       $('lobbyModal').classList.remove('hidden');
-      $('joinCodeInput').value = params.get('room');
-    } else {
-      const savedSession = loadOnlineSession();
-      if (savedSession) {
-        myClientId = savedSession.clientId || myClientId;
-        myRole = savedSession.role;
-        bestOf = savedSession.bestOf || 1;
-        playMode = savedSession.playMode || 'normal';
-        timeouts = savedSession.timeouts || { w: 0, b: 0 };
-        scores = savedSession.scores || { w: 0, b: 0 };
-        legNumber = savedSession.legNumber || 1;
-        state = savedSession.state || initialState();
-        mode = 'online';
-        $('menuModal').classList.add('hidden');
-        $('lobbyModal').classList.remove('hidden');
-        $('lobbyStatus').textContent = `در حال بازگشت به اتاق ${savedSession.room}...`;
-        connectMqtt(savedSession.room, myRole === 'w', 0);
-        const tryRejoin = setInterval(() => {
-          if (onlineConnected) {
-            clearInterval(tryRejoin);
-            return;
-          }
-          if (mqttClient && mqttClient.connected && currentRoom) {
-            mqttClient.publish(ROOM_TOPIC_PREFIX + currentRoom, JSON.stringify({
-              type: 'rejoin',
-              from: myClientId,
-              role: myRole
-            }), { qos: 1 });
-          }
-        }, 1500);
-      }
+      $('lobbyStatus').textContent = `در حال بازگشت به اتاق ${savedSession.room}...`;
+      connectMqtt(savedSession.room, myRole === 'w', 0);
+    } else if (requestedRoom) {
+      $('menuModal').classList.add('hidden');
+      $('lobbyModal').classList.remove('hidden');
+      $('joinCodeInput').value = requestedRoom;
     }
+
   </script>
 </body>
 </html>
