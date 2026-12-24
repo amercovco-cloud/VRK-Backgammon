@@ -830,7 +830,7 @@
       <span class="timeout-badge" id="toWhite" title="تعداد اتمام زمان">0/3</span>
       <span class="turn-timer" id="timerWhite">15s</span>
     </div>
-    <div class="status-center"><div id="spectatorBadge">👁️ تماشاگر <span id="spectatorCount">۱</span></div>
+    <div class="status-center"><div id="spectatorBadge">👁️ تماشاچیان: <span id="spectatorCount">۰</span></div>
       <div class="score-circle" id="scoreWhite" title="امتیاز بازیکن سفید">0</div>
       <div class="score-circle" id="scoreBlack" title="امتیاز بازیکن مشکی">0</div>
     </div>
@@ -1782,16 +1782,65 @@
     let roomHeartbeat = null;
     let roomBrowserClient = null;
     const spectatorIds = new Map();
+    let spectatorHeartbeat = null;
+    let roomPresenceClosed = false;
     const ROOM_INDEX_TOPIC = ROOM_TOPIC_PREFIX + '_live';
+
+    // انتشار وضعیت اتاق؛ پیام غیرفعال نیز به‌صورت retained ثبت می‌شود تا اتاق از فهرست همه کاربران حذف شود.
     function publishRoomPresence(active = true) {
       if (!mqttClient || !mqttClient.connected || !currentRoom) return;
-      mqttClient.publish(ROOM_INDEX_TOPIC, JSON.stringify({type:'room_presence',room:currentRoom,active,from:myClientId,players:onlineConnected?2:1,viewers:spectatorCount,updated:Date.now()}), {qos:1,retain:true});
+      mqttClient.publish(ROOM_INDEX_TOPIC, JSON.stringify({
+        type:'room_presence', room:currentRoom, active, from:myClientId,
+        players:onlineConnected?2:1, viewers:spectatorCount, updated:Date.now()
+      }), {qos:1,retain:true});
     }
-    function updateSpectatorCount() {
-      const n = Math.max(0, spectatorIds.size);
+
+    // تعداد را از نقشه میزبان یا از پیام لحظه‌ای میزبان دریافت می‌کنیم.
+    function updateSpectatorCount(remoteCount = null) {
+      const n = remoteCount === null
+        ? Math.max(0, spectatorIds.size)
+        : Math.max(0, Number(remoteCount) || 0);
       spectatorCount = n;
       const el = $('spectatorCount'); if (el) el.textContent = String(n);
-      const badge = $('spectatorBadge'); if (badge) badge.classList.toggle('show', spectatorMode || n > 0);
+      const badge = $('spectatorBadge');
+      if (badge) badge.classList.toggle('show', spectatorMode || onlineConnected || n > 0);
+    }
+
+    // تعداد جدید را برای بازیکن دوم و فهرست اتاق‌های زنده ارسال می‌کنیم.
+    function broadcastSpectatorCount() {
+      updateSpectatorCount();
+      if (mqttClient && mqttClient.connected && currentRoom && onlineConnected && myRole === 'w') {
+        mqttClient.publish(ROOM_TOPIC_PREFIX + currentRoom, JSON.stringify({
+          type:'spectator_count', from:myClientId, count:spectatorCount
+        }), {qos:1});
+        if (!roomPresenceClosed) publishRoomPresence(true);
+      }
+    }
+
+    // تماشاچیانی که ارتباطشان قطع شده و پیام زنده نمی‌فرستند، از شمارش حذف می‌شوند.
+    function removeExpiredSpectators() {
+      const now = Date.now();
+      let changed = false;
+      for (const [id, lastSeen] of spectatorIds.entries()) {
+        if (now - lastSeen > 35000) {
+          spectatorIds.delete(id);
+          changed = true;
+        }
+      }
+      if (changed) broadcastSpectatorCount();
+    }
+
+    // پایان مسابقه: اتاق از فهرست تماشا حذف می‌شود و تماشاچیان به منوی اصلی برمی‌گردند.
+    function closeSpectatorRoom() {
+      if (roomPresenceClosed || mode !== 'online' || myRole !== 'w' || !currentRoom) return;
+      roomPresenceClosed = true;
+      if (roomHeartbeat) { clearInterval(roomHeartbeat); roomHeartbeat = null; }
+      publishRoomPresence(false);
+      if (mqttClient && mqttClient.connected) {
+        mqttClient.publish(ROOM_TOPIC_PREFIX + currentRoom, JSON.stringify({
+          type:'room_closed', from:myClientId
+        }), {qos:1});
+      }
     }
     function startRoomBrowser() {
       if (roomBrowserClient || typeof mqtt === 'undefined') return;
@@ -1864,6 +1913,7 @@
 
     function exitSpectator(showMenu = true) {
       if (spectatorExitTimer) { clearTimeout(spectatorExitTimer); spectatorExitTimer = null; }
+      if (spectatorHeartbeat) { clearInterval(spectatorHeartbeat); spectatorHeartbeat = null; }
       if (spectatorMode && mqttClient && mqttClient.connected && currentRoom) {
         try { mqttClient.publish(ROOM_TOPIC_PREFIX + currentRoom, JSON.stringify({type:'spectator_leave',from:spectatorClientId || myClientId}), {qos:1}); } catch {}
       }
@@ -1890,18 +1940,44 @@
         if(idx>=MQTT_BROKERS.length){$('lobbyStatus').textContent='اتصال به سرور تماشا برقرار نشد.';return;}
         const c=mqtt.connect(MQTT_BROKERS[idx],{clientId:spectatorClientId+'-'+Math.random().toString(36).slice(2,6),clean:true,connectTimeout:8000,reconnectPeriod:2500});
         mqttClient=c;currentRoom=code;const topic=ROOM_TOPIC_PREFIX+code;
-        c.on('connect',()=>c.subscribe(topic,{qos:1},err=>{if(err){c.end(true);connectWatch(idx+1);return;}c.publish(topic,JSON.stringify({type:'spectator_join',from:spectatorClientId}),{qos:1});}));
-        c.on('error',()=>{if(idx+1<MQTT_BROKERS.length){try{c.end(true)}catch{}connectWatch(idx+1)}});
+        c.on('connect',()=>c.subscribe(topic,{qos:1},err=>{
+          if(err){c.end(true);connectWatch(idx+1);return;}
+          c.publish(topic,JSON.stringify({type:'spectator_join',from:spectatorClientId}),{qos:1});
+          if (spectatorHeartbeat) clearInterval(spectatorHeartbeat);
+          // پیام زنده برای اینکه میزبان قطع‌شدن ناگهانی تماشاچی را تشخیص دهد.
+          spectatorHeartbeat = setInterval(()=>{
+            if(c.connected) c.publish(topic,JSON.stringify({type:'spectator_ping',from:spectatorClientId}),{qos:1});
+          },10000);
+        }));
+        c.on('error',()=>{if(spectatorHeartbeat){clearInterval(spectatorHeartbeat);spectatorHeartbeat=null;}if(idx+1<MQTT_BROKERS.length){try{c.end(true)}catch{}connectWatch(idx+1)}});
         c.on('message',(t,p)=>{
           if(t!==topic)return;let d;try{d=JSON.parse(p.toString())}catch{return}
           if(!d || d.from===spectatorClientId)return;
-          if(d.type==='spectator_welcome'||d.type==='state'||d.type==='game_over'){
-            if(d.state){state=d.state;bestOf=d.bestOf||bestOf;playMode=d.playMode||playMode;scores=d.scores||scores;legNumber=d.legNumber||legNumber;matchWinner=d.matchWinner||null;mode='spectator';$('lobbyModal').classList.add('hidden');$('menuModal').classList.add('hidden');document.body.classList.add('spectator-readonly');$('spectatorBadge').classList.add('show');$('spectatorCount').textContent=String(d.viewers||1);$('btnRoll').disabled=true;$('btnResign').disabled=true;render(); if(state.winner){if(spectatorExitTimer)clearTimeout(spectatorExitTimer);spectatorExitTimer=setTimeout(()=>exitSpectator(true),2200);}}
+          if(d.type==='room_closed'){
+            exitSpectator(true);
+            return;
+          }
+          if(d.type==='spectator_count'){
+            updateSpectatorCount(d.count);
+            return;
+          }
+          if(d.type==='spectator_welcome'||d.type==='state'||d.type==='game_over'||d.type==='resign'){
+            if(d.state){
+              state=d.state;bestOf=d.bestOf||bestOf;playMode=d.playMode||playMode;
+              scores=d.scores||scores;legNumber=d.legNumber||legNumber;
+              matchWinner=d.matchWinner||null;mode='spectator';
+              $('lobbyModal').classList.add('hidden');$('menuModal').classList.add('hidden');
+              document.body.classList.add('spectator-readonly');
+              $('spectatorBadge').classList.add('show');
+              updateSpectatorCount(d.viewers === undefined ? 1 : d.viewers);
+              render();
+              if(state.winner){if(spectatorExitTimer)clearTimeout(spectatorExitTimer);spectatorExitTimer=setTimeout(()=>exitSpectator(true),2200);}
+            }
             if((d.type==='game_over'||d.type==='resign')&&d.winner){
               if(spectatorExitTimer) clearTimeout(spectatorExitTimer);
               spectatorExitTimer=setTimeout(()=>exitSpectator(true),2200);
             }
-          } else if(d.type==='spectator_count'){ $('spectatorCount').textContent=String(d.count||0); }
+          }
         });
       };connectWatch();
     }
@@ -1977,6 +2053,11 @@
       // Remove the retained room entry before the host disconnects.
       if (roomHeartbeat) { clearInterval(roomHeartbeat); roomHeartbeat = null; }
       if (onlineConnected && myRole === 'w') publishRoomPresence(false);
+      if (myRole === 'w') {
+        spectatorIds.clear();
+        updateSpectatorCount(0);
+        roomPresenceClosed = false;
+      }
       onlineConnected = false;
       currentRoom = null;
       conn = null;
@@ -1991,10 +2072,16 @@
       setOnlineButtonsBusy(false);
       onlineConnected = true;
       mode = 'online';
+      // شمارنده تماشاچیان برای هر دو بازیکن در شروع بازی فعال می‌شود.
+      updateSpectatorCount();
       if (isHost) {
+        roomPresenceClosed = false;
         publishRoomPresence(true);
         if (roomHeartbeat) clearInterval(roomHeartbeat);
-        roomHeartbeat = setInterval(() => publishRoomPresence(true), 12000);
+        roomHeartbeat = setInterval(() => {
+          removeExpiredSpectators();
+          if (!roomPresenceClosed) publishRoomPresence(true);
+        }, 12000);
       }
       conn = createOnlineConnProxy();
       $('lblWhite').textContent = isHost ? 'سفید (شما)' : 'سفید (حریف)';
@@ -2083,12 +2170,19 @@
         if (!data || data.from === myClientId) return;
 
         if (isHost && data.type === 'spectator_join' && onlineConnected) {
-          spectatorIds.set(data.from,Date.now()); updateSpectatorCount(); publishRoomPresence(true);
-          client.publish(topic,JSON.stringify({type:'spectator_welcome',from:myClientId,state,bestOf,playMode,timeouts,scores,legNumber,matchWinner,viewers:spectatorCount}),{qos:1});
-          client.publish(topic,JSON.stringify({type:'spectator_count',from:myClientId,count:spectatorCount}),{qos:1});
+          spectatorIds.set(data.from,Date.now());
+          broadcastSpectatorCount();
+          client.publish(topic,JSON.stringify({
+            type:'spectator_welcome',from:myClientId,state,bestOf,playMode,
+            timeouts,scores,legNumber,matchWinner,viewers:spectatorCount
+          }),{qos:1});
+        } else if (isHost && data.type === 'spectator_ping') {
+          spectatorIds.set(data.from,Date.now());
         } else if (isHost && data.type === 'spectator_leave') {
-          spectatorIds.delete(data.from); updateSpectatorCount(); publishRoomPresence(true);
-          client.publish(topic,JSON.stringify({type:'spectator_count',from:myClientId,count:spectatorCount}),{qos:1});
+          spectatorIds.delete(data.from);
+          broadcastSpectatorCount();
+        } else if (!isHost && data.type === 'spectator_count' && onlineConnected) {
+          updateSpectatorCount(data.count);
         } else if (isHost && data.type === 'join') {
           bestOf = getSelectedBestOf();
           playMode = getSelectedPlayMode();
@@ -2246,6 +2340,10 @@
       const needed = neededWinsForMatch();
       if (scores[winner] >= needed) {
         matchWinner = winner;
+      }
+      // اگر این دست، پایان کل مسابقه باشد، اتاق تماشا دیگر فعال نیست.
+      if (matchWinner && mode === 'online' && myRole === 'w') {
+        closeSpectatorRoom();
       }
       playWinSound();
       render();
