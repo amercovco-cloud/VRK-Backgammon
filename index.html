@@ -1933,7 +1933,7 @@
       spectatorWatchdogTimer = setTimeout(() => {
         spectatorWatchdogTimer = null;
         if (spectatorMode) exitSpectator(true);
-      }, 30000);
+      }, 45000);
     }
 
     function exitSpectator(showMenu = true) {
@@ -1980,6 +1980,8 @@
         c.on('message',(t,p)=>{
           if(t!==topic)return;let d;try{d=JSON.parse(p.toString())}catch{return}
           if(!d || d.from===spectatorClientId)return;
+          // هر پیام معتبر از اتاق نشانه زنده‌بودن بازی است؛ تماشاچی با تغییر نوبت خارج نمی‌شود.
+          if(d.type!=='spectator_count' && d.type!=='spectator_leave' && d.type!=='spectator_join' && d.type!=='spectator_ping') armSpectatorWatchdog();
           if(d.type==='room_closed'){
             exitSpectator(true);
             return;
@@ -1992,7 +1994,7 @@
             updateSpectatorCount(d.count);
             return;
           }
-          if(d.type==='spectator_welcome'||d.type==='state'||d.type==='game_over'||d.type==='resign'){
+          if(d.type==='spectator_welcome'||d.type==='state'||d.type==='spectator_state'||d.type==='game_over'||d.type==='resign'){
             if(d.type==='spectator_welcome') armSpectatorWatchdog();
             if(d.state){
               state=d.state;bestOf=d.bestOf||bestOf;playMode=d.playMode||playMode;
@@ -2003,7 +2005,6 @@
               $('spectatorBadge').classList.add('show');
               updateSpectatorCount(d.viewers === undefined ? 1 : d.viewers);
               render();
-              if(state.winner){if(spectatorExitTimer)clearTimeout(spectatorExitTimer);spectatorExitTimer=setTimeout(()=>exitSpectator(true),2200);}
             }
             if((d.type==='game_over'||d.type==='resign')&&d.winner){
               if(spectatorExitTimer) clearTimeout(spectatorExitTimer);
@@ -2339,6 +2340,16 @@
           selected = null;
           render();
           saveOnlineSession();
+          // پیام حرکت بازیکن مهمان را میزبان با نوع مستقل برای همه تماشاچیان بازپخش می‌کند.
+          // پیام اصلی همچنان برای همگام‌سازی خود دو بازیکن حفظ می‌شود.
+          if (isHost && client.connected) {
+            client.publish(topic, JSON.stringify({
+              type:'spectator_state', from:myClientId, state:data.state,
+              bestOf:data.bestOf || bestOf, playMode:data.playMode || playMode,
+              timeouts:data.timeouts || timeouts, scores:data.scores || scores,
+              legNumber:data.legNumber || legNumber, matchWinner:data.matchWinner || null
+            }), {qos:1});
+          }
           if (playMode === 'pro' && state.rolled && !state.winner && state.turn === myRole) {
             startProTimer();
           }
