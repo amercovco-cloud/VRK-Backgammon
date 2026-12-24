@@ -1933,7 +1933,7 @@
       spectatorWatchdogTimer = setTimeout(() => {
         spectatorWatchdogTimer = null;
         if (spectatorMode) exitSpectator(true);
-      }, 45000);
+      }, 120000);
     }
 
     function exitSpectator(showMenu = true) {
@@ -1994,7 +1994,7 @@
             updateSpectatorCount(d.count);
             return;
           }
-          if(d.type==='spectator_welcome'||d.type==='state'||d.type==='spectator_state'||d.type==='game_over'||d.type==='resign'){
+          if(d.type==='spectator_welcome'||d.type==='spectator_state'||d.type==='game_over'||d.type==='resign'){
             if(d.type==='spectator_welcome') armSpectatorWatchdog();
             if(d.state){
               state=d.state;bestOf=d.bestOf||bestOf;playMode=d.playMode||playMode;
@@ -2005,10 +2005,6 @@
               $('spectatorBadge').classList.add('show');
               updateSpectatorCount(d.viewers === undefined ? 1 : d.viewers);
               render();
-            }
-            if((d.type==='game_over'||d.type==='resign')&&d.winner){
-              if(spectatorExitTimer) clearTimeout(spectatorExitTimer);
-              spectatorExitTimer=setTimeout(()=>exitSpectator(true),2200);
             }
           }
         });
@@ -2056,6 +2052,24 @@
           if (!mqttClient || !mqttClient.connected || !currentRoom) return;
           const msg = JSON.stringify({ ...payload, from: myClientId, viewers: spectatorCount });
           mqttClient.publish(ROOM_TOPIC_PREFIX + currentRoom, msg, { qos: 1 });
+
+          // فقط میزبان جریان نهایی وضعیت را برای تماشاچی منتشر می‌کند.
+          // وضعیت مهمان ابتدا به میزبان می‌رسد و سپس از مسیر واحد بازپخش می‌شود.
+          if (myRole === 'w' && payload && payload.type === 'state') {
+            mqttClient.publish(ROOM_TOPIC_PREFIX + currentRoom, JSON.stringify({
+              type: 'spectator_state',
+              from: myClientId,
+              state: payload.state || state,
+              bestOf: payload.bestOf || bestOf,
+              playMode: payload.playMode || playMode,
+              timeouts: payload.timeouts || timeouts,
+              scores: payload.scores || scores,
+              legNumber: payload.legNumber || legNumber,
+              matchWinner: payload.matchWinner || matchWinner,
+              viewers: spectatorCount,
+              sentAt: Date.now()
+            }), { qos: 1 });
+          }
         },
         close() {
           cleanupPeer();
@@ -2347,7 +2361,8 @@
               type:'spectator_state', from:myClientId, state:data.state,
               bestOf:data.bestOf || bestOf, playMode:data.playMode || playMode,
               timeouts:data.timeouts || timeouts, scores:data.scores || scores,
-              legNumber:data.legNumber || legNumber, matchWinner:data.matchWinner || null
+              legNumber:data.legNumber || legNumber, matchWinner:data.matchWinner || null,
+              viewers:spectatorCount, sentAt:Date.now()
             }), {qos:1});
           }
           if (playMode === 'pro' && state.rolled && !state.winner && state.turn === myRole) {
