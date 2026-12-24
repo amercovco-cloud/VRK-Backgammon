@@ -2030,6 +2030,7 @@
       }
       const brokerUrl = MQTT_BROKERS[brokerIdx];
       let switched = false;
+      let connectionReady = false;
       const client = mqtt.connect(brokerUrl, {
         clientId: myClientId + '-' + Math.floor(Math.random() * 10000),
         clean: true,
@@ -2055,12 +2056,24 @@
         }
       };
 
+      // MQTT.js may keep retrying without producing a useful error event on some
+      // networks. Ensure room creation cannot remain stuck indefinitely.
+      if (connectTimeout) clearTimeout(connectTimeout);
+      connectTimeout = setTimeout(() => {
+        if (!connectionReady && !client.connected) {
+          tryFallback('اتصال به سرور برقرار نشد. لطفاً دوباره تلاش کنید.');
+        }
+      }, 12000);
+
       client.on('connect', () => {
+        if (connectionReady) return;
         client.subscribe([ { topic, qos: 1 }, { topic: spectatorTopic, qos: 1 } ], (err) => {
           if (err) {
             tryFallback('خطا در عضویت در اتاق.');
             return;
           }
+          connectionReady = true;
+          clearConnectTimeout();
           if (isHost) {
             setOnlineButtonsBusy(false);
             $('hostInfo').style.display = 'flex';
@@ -2219,7 +2232,10 @@
       });
 
       client.on('error', () => {
-        tryFallback('خطا در اتصال به سرور آنلاین.');
+        if (!connectionReady) tryFallback('خطا در اتصال به سرور آنلاین.');
+      });
+      client.on('close', () => {
+        if (!connectionReady) tryFallback('ارتباط با سرور برقرار نشد. سرور پشتیبان در حال بررسی است.');
       });
     }
 
